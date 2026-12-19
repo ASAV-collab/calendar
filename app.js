@@ -31,8 +31,37 @@
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+    if (window.DailyCalendarSync) { try { window.DailyCalendarSync.onLocalChange(); } catch (e) {} }
   }
   load();
+
+  // ---------- cloud sync hooks (used by sync.js; localStorage stays the offline store) ----------
+  var META_KEY = "daily_calendar_v1_meta";
+  var metaCache = null;
+  function getMeta() {
+    if (metaCache) return metaCache;
+    var m = {};
+    try { m = JSON.parse(localStorage.getItem(META_KEY) || "{}") || {}; } catch (e) { m = {}; }
+    m.tombs = m.tombs && typeof m.tombs === "object" ? m.tombs : {};
+    m.savedTombs = m.savedTombs && typeof m.savedTombs === "object" ? m.savedTombs : {};
+    m.merged = m.merged && typeof m.merged === "object" ? m.merged : {};
+    m.stash = m.stash && typeof m.stash === "object" ? m.stash : {};
+    metaCache = m;
+    return m;
+  }
+  function saveMeta() { try { localStorage.setItem(META_KEY, JSON.stringify(getMeta())); } catch (e) {} }
+  // deletion markers so a note deleted on one device does not come back from another device
+  function markDeleted(n, id) {
+    if (!id) return;
+    var m = getMeta();
+    m[n][id] = Date.now();
+    var ks = Object.keys(m[n]);
+    if (ks.length > 800) {
+      ks.sort(function (a, b) { return m[n][a] - m[n][b]; });
+      ks.slice(0, ks.length - 800).forEach(function (k) { delete m[n][k]; });
+    }
+    saveMeta();
+  }
 
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 9); }
   function pad(n) { return (n < 10 ? "0" : "") + n; }
@@ -472,6 +501,8 @@
     var s = savedFor(f.note);
     if (s) {
       state.saved = state.saved.filter(function (x) { return x !== s; });
+      markDeleted("savedTombs", s.id);
+      if (s.sourceId && s.sourceId !== s.id) markDeleted("savedTombs", "src:" + s.sourceId);
       delete f.note.savedId;
       toast("Removed from Saved Notes");
     } else {
@@ -487,6 +518,7 @@
     var f = findNote(card.dataset.id);
     if (f) {
       f.list.splice(f.index, 1);
+      markDeleted("tombs", f.note.id);
       cleanDays();
       save();
     }
@@ -706,4 +738,52 @@
   document.addEventListener("visibilitychange", function () { if (!document.hidden) { lastToday = todayKey(); renderCalendar(); } });
 
   renderAll();
+
+  window.DailyCalendar = {
+    KEY: KEY,
+    META_KEY: META_KEY,
+    getState: function () { return state; },
+    getMeta: getMeta,
+    saveMeta: saveMeta,
+    // replace local state with synced data (does not trigger an upload by itself)
+    applyState: function (next) {
+      state.days = next.days && typeof next.days === "object" ? next.days : {};
+      state.saved = Array.isArray(next.saved) ? next.saved : [];
+      if (typeof next.resetChecks === "boolean") state.resetChecks = next.resetChecks;
+      if (next.lastTab === "saved" || next.lastTab === "past") state.lastTab = next.lastTab;
+      cleanDays();
+      try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+    },
+    refresh: function () {
+      renderCalendar();
+      var ae = document.activeElement;
+      var editing = ae && notesEl.contains(ae) && ae.classList && ae.classList.contains("txt");
+      if (!editing) { renderDay(); if (!sheet.hidden) renderSheet(); return; }
+      // typing: redraw the day's notes but keep the caret in the same spot of the same note
+      var card = ae.closest(".card");
+      var id = card && card.dataset.id;
+      var f = id && findNote(id);
+      if (!f) { renderDay(); return; }
+      var domText = serialize(card.querySelector(".lines"));
+      var ln = ae.closest(".line");
+      var lineIdx = Array.prototype.indexOf.call(card.querySelectorAll(".line"), ln);
+      var off = caretOffset(ae);
+      void domText; // every keystroke is committed to state, so the merged state is the truth
+      var palOpen = !card.querySelector(".palette").hidden;
+      renderDay();
+      var nc = notesEl.querySelector('.card[data-id="' + id + '"]');
+      if (!nc) return; // note was deleted elsewhere
+      if (palOpen) nc.querySelector(".palette").hidden = false;
+      var txts = nc.querySelectorAll(".line .txt");
+      var t = txts[Math.min(Math.max(lineIdx, 0), txts.length - 1)];
+      if (t) caretTo(t, off < 0, off);
+      lastLine = t ? t.closest(".line") : null;
+    },
+    isEditing: function () {
+      var ae = document.activeElement;
+      return !!(ae && notesEl.contains(ae) && ae.classList && ae.classList.contains("txt"));
+    },
+    toast: toast
+  };
+  if (window.DailyCalendarSync) { try { window.DailyCalendarSync.start(); } catch (e) {} }
 })();

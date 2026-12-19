@@ -120,3 +120,35 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .holpill{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:rgba(233,196,106,.14);border:1px solid rgba(233,196,106,.55);color:#F2D38A;font-size:13px;font-weight:600;line-height:1.2;max-width:100%}
 .holicon{font-size:14px;line-height:1}
 @media (max-width:350px){ .holmark{top:4px;right:4px;width:5px;height:5px} }
+
+/* Sign in / sync */
+.topbar{flex-wrap:wrap;row-gap:8px}
+.topbar h1{margin-right:auto}
+.syncbox{display:flex;align-items:center;gap:6px;min-width:0}
+.syncbtn{height:40px;padding:0 12px;border-radius:12px;background:#1B2333;font-size:14px;font-weight:600;white-space:nowrap;border:1px solid #2A3852}
+.syncbtn:active{background:#263047}
+.syncpill{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border-radius:999px;font-size:12px;font-weight:600;background:rgba(52,199,89,.14);color:#6EE7A0;border:1px solid rgba(52,199,89,.4);white-space:nowrap}
+.syncpill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.syncpill.saving{background:rgba(233,196,106,.12);color:#F2D38A;border-color:rgba(233,196,106,.45)}
+.syncpill.offline,.syncpill.error{background:rgba(248,113,113,.12);color:#FCA5A5;border-color:rgba(248,113,113,.45)}
+.acctbtn{width:40px;height:40px;border-radius:50%;background:#1B2333;color:#C9D2E3;display:flex;align-items:center;justify-content:center;flex:none}
+.acctbtn:active{background:#263047}
+.authscrim{z-index:70}
+.modal{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:calc(100% - 28px);max-width:400px;background:#141A26;border:1px solid #1E2636;border-radius:20px;z-index:80;padding:16px 16px 18px;box-shadow:0 12px 40px rgba(0,0,0,.6);max-height:90vh;max-height:90dvh;overflow-y:auto}
+.modalsub{margin:10px 0 12px;font-size:14px;color:#8A94A8;line-height:1.45}
+.fld{display:flex;flex-direction:column;gap:6px;margin-bottom:12px;font-size:14px;font-weight:600;color:#C9D2E3}
+.fld input{height:46px;border-radius:12px;border:1px solid #2A3852;background:#0B0F17;color:#E8ECF3;font-size:16px;padding:0 12px;outline:none;width:100%}
+.fld input:focus{border-color:#3B82F6}
+.autherr{margin:0 0 12px;padding:9px 12px;border-radius:10px;background:rgba(220,38,38,.15);border:1px solid rgba(248,113,113,.45);color:#FECACA;font-size:14px;line-height:1.4}
+.btn.wide{width:100%;justify-content:center;height:46px}
+.btn[disabled]{opacity:.6}
+.authswitch{margin:14px 0 0;text-align:center;font-size:14px;color:#8A94A8}
+.linkbtn{color:#60A5FA;font-weight:600;padding:4px}
+.acctemail{margin:-4px 0 10px;font-size:16px;font-weight:600;word-break:break-all}
+@media (max-width:430px){
+  .topbar h1{font-size:22px}
+  .nav{width:100%;justify-content:flex-end}
+  .nav .iconbtn{flex:1}
+  .nav .todaybtn{flex:2}
+}
+@media (max-width:350px){ .syncbtn{padding:0 9px;font-size:13px} }
