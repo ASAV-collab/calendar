@@ -75,6 +75,49 @@
   var $ = function (id) { return document.getElementById(id); };
   var grid = $("grid"), notesEl = $("notes"), emptyEl = $("empty");
 
+
+  // ---------- US holidays (computed for any year) ----------
+  var holCache = {};
+  function nthWeekday(y, m, wd, n) { var first = new Date(y, m, 1).getDay(); return 1 + ((wd - first + 7) % 7) + (n - 1) * 7; }
+  function lastWeekday(y, m, wd) { var last = new Date(y, m + 1, 0); return last.getDate() - ((last.getDay() - wd + 7) % 7); }
+  function easterSunday(y) { // Meeus/Jones/Butcher Gregorian algorithm
+    var a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4;
+    var f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+    var h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+    var l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+    var month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+    return [month - 1, day];
+  }
+  function holidaysFor(y) {
+    if (holCache[y]) return holCache[y];
+    var map = {};
+    function add(m, d, name, icon) { var k = y + "-" + pad(m + 1) + "-" + pad(d); (map[k] = map[k] || []).push({ name: name, icon: icon }); }
+    add(0, 1, "New Year's Day", "\uD83C\uDF89");
+    add(0, nthWeekday(y, 0, 1, 3), "MLK Jr. Day", "\u270A");
+    add(1, 14, "Valentine's Day", "\u2764\uFE0F");
+    add(1, nthWeekday(y, 1, 1, 3), "Presidents' Day", "\uD83C\uDFDB\uFE0F");
+    add(2, 17, "St. Patrick's Day", "\u2618\uFE0F");
+    var ea = easterSunday(y); add(ea[0], ea[1], "Easter Sunday", "\uD83D\uDC30");
+    add(4, nthWeekday(y, 4, 0, 2), "Mother's Day", "\uD83D\uDC90");
+    add(4, lastWeekday(y, 4, 1), "Memorial Day", "\uD83C\uDDFA\uD83C\uDDF8");
+    add(5, 19, "Juneteenth", "\u270A");
+    add(5, nthWeekday(y, 5, 0, 3), "Father's Day", "\uD83D\uDC54");
+    add(6, 4, "Independence Day", "\uD83C\uDF86");
+    add(8, nthWeekday(y, 8, 1, 1), "Labor Day", "\uD83D\uDEE0\uFE0F");
+    add(9, nthWeekday(y, 9, 1, 2), "Columbus / Indigenous Peoples' Day", "\uD83C\uDF42");
+    add(9, 31, "Halloween", "\uD83C\uDF83");
+    add(10, 11, "Veterans Day", "\uD83C\uDF96\uFE0F");
+    var tg = nthWeekday(y, 10, 4, 4);
+    add(10, tg, "Thanksgiving", "\uD83E\uDD83");
+    var bf = new Date(y, 10, tg + 1); add(bf.getMonth(), bf.getDate(), "Black Friday", "\uD83D\uDECD\uFE0F");
+    add(11, 24, "Christmas Eve", "\uD83C\uDF84");
+    add(11, 25, "Christmas Day", "\uD83C\uDF81");
+    add(11, 31, "New Year's Eve", "\uD83E\uDD42");
+    holCache[y] = map;
+    return map;
+  }
+  function holidaysOn(k) { return holidaysFor(+k.slice(0, 4))[k] || []; }
+
   // ---------- calendar ----------
   function renderCalendar() {
     $("monthTitle").textContent = MONTHS[view.m] + " " + view.y;
@@ -113,6 +156,15 @@
         dots.appendChild(more);
       }
       b.appendChild(dots);
+      var hol = holidaysOn(k);
+      if (hol.length) {
+        b.classList.add("holiday");
+        var hm = document.createElement("span");
+        hm.className = "holmark";
+        hm.setAttribute("aria-hidden", "true");
+        b.appendChild(hm);
+        b.setAttribute("aria-label", b.getAttribute("aria-label") + ", " + hol.map(function (h) { return h.name; }).join(", "));
+      }
       grid.appendChild(b);
     }
   }
@@ -207,9 +259,29 @@
     return pre.toString().length;
   }
 
+  function renderHolidayPills(k) {
+    var box = $("holidayPills");
+    if (!box) return;
+    box.innerHTML = "";
+    var hol = holidaysOn(k);
+    hol.forEach(function (h) {
+      var p = document.createElement("span");
+      p.className = "holpill";
+      var ic = document.createElement("span");
+      ic.className = "holicon";
+      ic.setAttribute("aria-hidden", "true");
+      ic.textContent = h.icon;
+      p.appendChild(ic);
+      p.appendChild(document.createTextNode(h.name));
+      box.appendChild(p);
+    });
+    box.hidden = !hol.length;
+  }
+
   function renderDay() {
     var d = dateOf(selected);
     $("dayTitle").textContent = DAYS[d.getDay()] + ", " + MON3[d.getMonth()] + " " + d.getDate();
+    renderHolidayPills(selected);
     notesEl.innerHTML = "";
     var list = dayNotes(selected);
     emptyEl.hidden = list.length > 0;

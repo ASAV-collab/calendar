@@ -110,3 +110,13 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
   .cell{min-height:54px;font-size:16px}
   .dot{width:6px;height:6px}
 }
+
+/* Holidays */
+.holmark{position:absolute;top:5px;right:6px;width:6px;height:6px;border-radius:50%;background:#E9C46A;box-shadow:0 0 6px rgba(233,196,106,.55);pointer-events:none}
+.cell.other .holmark{opacity:.45}
+.cell.holiday .num{color:#F2D38A}
+.cell.holiday.today .num{color:#fff}
+.holpills{display:flex;flex-wrap:wrap;gap:6px;order:3;flex-basis:100%}
+.holpill{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:rgba(233,196,106,.14);border:1px solid rgba(233,196,106,.55);color:#F2D38A;font-size:13px;font-weight:600;line-height:1.2;max-width:100%}
+.holicon{font-size:14px;line-height:1}
+@media (max-width:350px){ .holmark{top:4px;right:4px;width:5px;height:5px} }
