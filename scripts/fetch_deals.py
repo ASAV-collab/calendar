@@ -189,6 +189,8 @@ def main():
                             break
                 if price is None:
                     price = find_price(title)
+                if d and d < now - timedelta(hours=20) and re.search(r"today only|ends (tonight|today)|one day only|today,? \w+ \d+(st|nd|rd|th)? only", title + " " + desc, re.I):
+                    continue
                 exp = parse_date(f.get("expires") or f.get("expiration") or "")
                 if exp and exp < now:
                     continue
