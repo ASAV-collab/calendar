@@ -1,789 +1,476 @@
 (function () {
   "use strict";
-  var KEY = "daily_calendar_v1";
-  var BULLET = "\u2022 ", UN = "\u2610 ", CK = "\u2611 ";
-  var COLORS = [
-    { name: "Yellow", dot: "#FFD84D", body: "#FFF7B2", head: "#F2E274", ink: "#222222" },
-    { name: "Blue",   dot: "#60A5FA", body: "#CFE8FF", head: "#9ECDF7", ink: "#1B2A3A" },
-    { name: "Green",  dot: "#4ADE80", body: "#D4F5C9", head: "#AEE39E", ink: "#1B2E1B" },
-    { name: "Pink",   dot: "#F472B6", body: "#FFD6E7", head: "#F7B0CE", ink: "#3A1B2A" },
-    { name: "Purple", dot: "#C084FC", body: "#E5D4FF", head: "#CAAEF7", ink: "#261B3A" },
-    { name: "Orange", dot: "#FB923C", body: "#FFE0C2", head: "#FDBA74", ink: "#3A2410" }
-  ];
-  var MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
-  var MON3 = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-  var DAYS = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+  var APP_V = 1;
+  var KEY = "deals_app_v1";
+  var HOME = { lat: 30.4394, lon: -97.62, zip: "78660", name: "Pflugerville" };
 
-  // ---------- storage (private to this phone/browser) ----------
-  var state = { days: {}, saved: [], resetChecks: true, lastTab: "past" };
-  function load() {
-    try {
-      var raw = localStorage.getItem(KEY);
-      if (!raw) return;
-      var d = JSON.parse(raw);
-      if (d && typeof d === "object") {
-        state.days = d.days && typeof d.days === "object" ? d.days : {};
-        state.saved = Array.isArray(d.saved) ? d.saved : [];
-        if (typeof d.resetChecks === "boolean") state.resetChecks = d.resetChecks;
-        if (d.lastTab === "saved" || d.lastTab === "past") state.lastTab = d.lastTab;
-      }
-    } catch (e) {}
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function safeUrl(u) { return /^https:\/\/[^\s"'<>]+$/i.test(String(u || "")) ? String(u) : ""; }
+  function money(n) { return (n == null || isNaN(n)) ? "" : "$" + Number(n).toFixed(2); }
+  function num(v) { var n = parseFloat(String(v == null ? "" : v).replace(/[^\d.]/g, "")); return isNaN(n) ? null : n; }
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+  var toastT;
+  function toast(msg) { var t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(function () { t.hidden = true; }, 2200); }
+  function ago(iso) {
+    if (!iso) return "";
+    var d = new Date(iso), s = (Date.now() - d.getTime()) / 1000;
+    if (isNaN(s)) return "";
+    if (s < 3600) return Math.max(1, Math.round(s / 60)) + " min ago";
+    if (s < 86400) return Math.round(s / 3600) + " h ago";
+    if (s < 86400 * 45) return Math.round(s / 86400) + " d ago";
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   }
-  function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
-    if (window.DailyCalendarSync) { try { window.DailyCalendarSync.onLocalChange(); } catch (e) {} }
-  }
-  load();
+  function words(q) { return String(q || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(function (w) { return w.length > 1; }); }
+  function matches(text, ws) { var t = String(text || "").toLowerCase(); return ws.every(function (w) { return t.indexOf(w) >= 0 || (w.length > 3 && w.endsWith("s") && t.indexOf(w.slice(0, -1)) >= 0); }); }
 
-  // ---------- cloud sync hooks (used by sync.js; localStorage stays the offline store) ----------
-  var META_KEY = "daily_calendar_v1_meta";
-  var metaCache = null;
-  function getMeta() {
-    if (metaCache) return metaCache;
-    var m = {};
-    try { m = JSON.parse(localStorage.getItem(META_KEY) || "{}") || {}; } catch (e) { m = {}; }
-    m.tombs = m.tombs && typeof m.tombs === "object" ? m.tombs : {};
-    m.savedTombs = m.savedTombs && typeof m.savedTombs === "object" ? m.savedTombs : {};
-    m.merged = m.merged && typeof m.merged === "object" ? m.merged : {};
-    m.stash = m.stash && typeof m.stash === "object" ? m.stash : {};
-    metaCache = m;
-    return m;
-  }
-  function saveMeta() { try { localStorage.setItem(META_KEY, JSON.stringify(getMeta())); } catch (e) {} }
-  // deletion markers so a note deleted on one device does not come back from another device
-  function markDeleted(n, id) {
-    if (!id) return;
-    var m = getMeta();
-    m[n][id] = Date.now();
-    var ks = Object.keys(m[n]);
-    if (ks.length > 800) {
-      ks.sort(function (a, b) { return m[n][a] - m[n][b]; });
-      ks.slice(0, ks.length - 800).forEach(function (k) { delete m[n][k]; });
-    }
-    saveMeta();
-  }
+  // ---------- storage (only on this device) ----------
+  var state = { saved: [], myPrices: [], recent: [] };
+  try { var raw = JSON.parse(localStorage.getItem(KEY) || "{}"); if (raw && typeof raw === "object") { ["saved", "myPrices", "recent"].forEach(function (k) { if (Array.isArray(raw[k])) state[k] = raw[k]; }); } } catch (e) {}
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { toast("Couldn't save on this phone"); } }
 
-  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 9); }
-  function pad(n) { return (n < 10 ? "0" : "") + n; }
-  function keyOf(d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
-  function dateOf(k) { var p = k.split("-"); return new Date(+p[0], +p[1] - 1, +p[2]); }
-  function todayKey() { return keyOf(new Date()); }
-  function colorOf(i) { return COLORS[((i % 6) + 6) % 6]; }
-  function dayNotes(k, create) {
-    if (!state.days[k] && create) state.days[k] = [];
-    return state.days[k] || [];
-  }
-  function cleanDays() {
-    Object.keys(state.days).forEach(function (k) { if (!state.days[k] || !state.days[k].length) delete state.days[k]; });
-  }
-  function findNote(id) {
-    var ks = Object.keys(state.days);
-    for (var i = 0; i < ks.length; i++) {
-      var l = state.days[ks[i]];
-      for (var j = 0; j < l.length; j++) if (l[j].id === id) return { note: l[j], date: ks[i], list: l, index: j };
-    }
-    return null;
-  }
-  function savedFor(note) {
-    for (var i = 0; i < state.saved.length; i++) {
-      var s = state.saved[i];
-      if (s.id === note.id || s.sourceId === note.id || (note.savedId && s.id === note.savedId)) return s;
-    }
-    return null;
-  }
-  function syncSaved(note, date) {
-    var s = savedFor(note);
-    if (s) { s.text = note.text; s.colorIndex = note.colorIndex; s.updatedAt = Date.now(); if (date) s.date = date; }
-  }
-
-  // ---------- view state ----------
-  var now = new Date();
-  var view = { y: now.getFullYear(), m: now.getMonth() };
-  var selected = todayKey();
-
-  var $ = function (id) { return document.getElementById(id); };
-  var grid = $("grid"), notesEl = $("notes"), emptyEl = $("empty");
-
-
-  // ---------- US holidays (computed for any year) ----------
-  var holCache = {};
-  function nthWeekday(y, m, wd, n) { var first = new Date(y, m, 1).getDay(); return 1 + ((wd - first + 7) % 7) + (n - 1) * 7; }
-  function lastWeekday(y, m, wd) { var last = new Date(y, m + 1, 0); return last.getDate() - ((last.getDay() - wd + 7) % 7); }
-  function easterSunday(y) { // Meeus/Jones/Butcher Gregorian algorithm
-    var a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4;
-    var f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
-    var h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
-    var l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
-    var month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
-    return [month - 1, day];
-  }
-  function holidaysFor(y) {
-    if (holCache[y]) return holCache[y];
-    var map = {};
-    function add(m, d, name, icon) { var k = y + "-" + pad(m + 1) + "-" + pad(d); (map[k] = map[k] || []).push({ name: name, icon: icon }); }
-    add(0, 1, "New Year's Day", "\uD83C\uDF89");
-    add(0, nthWeekday(y, 0, 1, 3), "MLK Jr. Day", "\u270A");
-    add(1, 14, "Valentine's Day", "\u2764\uFE0F");
-    add(1, nthWeekday(y, 1, 1, 3), "Presidents' Day", "\uD83C\uDFDB\uFE0F");
-    add(2, 17, "St. Patrick's Day", "\u2618\uFE0F");
-    var ea = easterSunday(y); add(ea[0], ea[1], "Easter Sunday", "\uD83D\uDC30");
-    add(4, nthWeekday(y, 4, 0, 2), "Mother's Day", "\uD83D\uDC90");
-    add(4, lastWeekday(y, 4, 1), "Memorial Day", "\uD83C\uDDFA\uD83C\uDDF8");
-    add(5, 19, "Juneteenth", "\u270A");
-    add(5, nthWeekday(y, 5, 0, 3), "Father's Day", "\uD83D\uDC54");
-    add(6, 4, "Independence Day", "\uD83C\uDF86");
-    add(8, nthWeekday(y, 8, 1, 1), "Labor Day", "\uD83D\uDEE0\uFE0F");
-    add(9, nthWeekday(y, 9, 1, 2), "Columbus / Indigenous Peoples' Day", "\uD83C\uDF42");
-    add(9, 31, "Halloween", "\uD83C\uDF83");
-    add(10, 11, "Veterans Day", "\uD83C\uDF96\uFE0F");
-    var tg = nthWeekday(y, 10, 4, 4);
-    add(10, tg, "Thanksgiving", "\uD83E\uDD83");
-    var bf = new Date(y, 10, tg + 1); add(bf.getMonth(), bf.getDate(), "Black Friday", "\uD83D\uDECD\uFE0F");
-    add(11, 24, "Christmas Eve", "\uD83C\uDF84");
-    add(11, 25, "Christmas Day", "\uD83C\uDF81");
-    add(11, 31, "New Year's Eve", "\uD83E\uDD42");
-    holCache[y] = map;
-    return map;
-  }
-  function holidaysOn(k) { return holidaysFor(+k.slice(0, 4))[k] || []; }
-
-  // ---------- calendar ----------
-  function renderCalendar() {
-    $("monthTitle").textContent = MONTHS[view.m] + " " + view.y;
-    grid.innerHTML = "";
-    var first = new Date(view.y, view.m, 1);
-    var start = new Date(view.y, view.m, 1 - first.getDay());
-    var tk = todayKey();
-    for (var i = 0; i < 42; i++) {
-      var d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
-      var k = keyOf(d);
-      var b = document.createElement("button");
-      b.type = "button";
-      b.className = "cell" + (d.getMonth() !== view.m ? " other" : "") + (k === tk ? " today" : "") + (k === selected ? " selected" : "");
-      b.dataset.date = k;
-      b.setAttribute("role", "gridcell");
-      b.setAttribute("aria-label", DAYS[d.getDay()] + ", " + MON3[d.getMonth()] + " " + d.getDate());
-      if (k === selected) b.setAttribute("aria-selected", "true");
-      var n = document.createElement("span");
-      n.className = "num";
-      n.textContent = d.getDate();
-      b.appendChild(n);
-      var dots = document.createElement("span");
-      dots.className = "dots";
-      var list = dayNotes(k);
-      var show = list.length > 5 ? 4 : list.length;
-      for (var j = 0; j < show; j++) {
-        var dot = document.createElement("span");
-        dot.className = "dot";
-        dot.style.background = colorOf(list[j].colorIndex || 0).dot;
-        dots.appendChild(dot);
-      }
-      if (list.length > 5) {
-        var more = document.createElement("span");
-        more.className = "more";
-        more.textContent = "+" + (list.length - 4);
-        dots.appendChild(more);
-      }
-      b.appendChild(dots);
-      var hol = holidaysOn(k);
-      if (hol.length) {
-        b.classList.add("holiday");
-        var hm = document.createElement("span");
-        hm.className = "holmark";
-        hm.setAttribute("aria-hidden", "true");
-        b.appendChild(hm);
-        b.setAttribute("aria-label", b.getAttribute("aria-label") + ", " + hol.map(function (h) { return h.name; }).join(", "));
-      }
-      grid.appendChild(b);
-    }
-  }
-  grid.addEventListener("click", function (e) {
-    var c = e.target.closest(".cell");
-    if (!c) return;
-    selectDate(c.dataset.date);
-  });
-  function selectDate(k) {
-    selected = k;
-    var d = dateOf(k);
-    view.y = d.getFullYear(); view.m = d.getMonth();
-    renderAll();
-  }
-  $("prevMonth").addEventListener("click", function () { view.m--; if (view.m < 0) { view.m = 11; view.y--; } renderCalendar(); });
-  $("nextMonth").addEventListener("click", function () { view.m++; if (view.m > 11) { view.m = 0; view.y++; } renderCalendar(); });
-  $("todayBtn").addEventListener("click", function () { selectDate(todayKey()); });
-
-  // ---------- day notes ----------
-  function parseLines(text) {
-    var arr = String(text || "").split("\n");
-    return arr.map(function (ln) {
-      if (ln.indexOf(BULLET) === 0 || ln === "\u2022") return { type: "bullet", text: ln.slice(ln === "\u2022" ? 1 : 2) };
-      if (ln.indexOf(UN) === 0 || ln === "\u2610") return { type: "un", text: ln.slice(ln === "\u2610" ? 1 : 2) };
-      if (ln.indexOf(CK) === 0 || ln === "\u2611") return { type: "ck", text: ln.slice(ln === "\u2611" ? 1 : 2) };
-      return { type: "plain", text: ln };
-    });
-  }
-  function serialize(linesEl) {
-    var out = [];
-    linesEl.querySelectorAll(".line").forEach(function (ln) {
-      var t = ln.querySelector(".txt").textContent.replace(/\u00a0/g, " ");
-      var ty = ln.dataset.type;
-      out.push((ty === "bullet" ? BULLET : ty === "un" ? UN : ty === "ck" ? CK : "") + t);
-    });
-    var s = out.join("\n");
-    return s;
-  }
-
-  function makeLine(type, text) {
-    var ln = document.createElement("div");
-    ln.className = "line" + (type === "bullet" ? " bullet" : (type === "un" || type === "ck") ? " check" : "") + (type === "ck" ? " done" : "");
-    ln.dataset.type = type;
-    if (type !== "plain") {
-      var p = document.createElement("span");
-      p.className = "pfx";
-      p.contentEditable = "false";
-      p.textContent = type === "bullet" ? "\u2022" : type === "ck" ? "\u2611" : "\u2610";
-      if (type !== "bullet") { p.setAttribute("role", "checkbox"); p.setAttribute("aria-checked", type === "ck" ? "true" : "false"); p.setAttribute("aria-label", "Toggle checkbox"); }
-      ln.appendChild(p);
-    }
-    var t = document.createElement("div");
-    t.className = "txt";
-    t.contentEditable = "true";
-    t.setAttribute("spellcheck", "true");
-    t.textContent = text || "";
-    ln.appendChild(t);
-    return ln;
-  }
-  function setLineType(ln, type) {
-    var t = ln.querySelector(".txt").textContent;
-    var nl = makeLine(type, t);
-    ln.replaceWith(nl);
-    return nl;
-  }
-  function updateBlank(linesEl) {
-    var ls = linesEl.querySelectorAll(".line");
-    var blank = ls.length === 1 && ls[0].dataset.type === "plain" && !ls[0].querySelector(".txt").textContent;
-    linesEl.classList.toggle("blank", blank);
-  }
-
-  function caretTo(txt, atEnd, offset) {
-    txt.focus({ preventScroll: true });
-    var sel = window.getSelection();
-    var r = document.createRange();
-    if (!txt.firstChild) txt.appendChild(document.createTextNode(""));
-    var node = txt.firstChild;
-    var len = node.nodeType === 3 ? node.length : 0;
-    var off = atEnd ? len : Math.min(offset || 0, len);
-    if (node.nodeType === 3) r.setStart(node, off); else r.setStart(txt, 0);
-    r.collapse(true);
-    sel.removeAllRanges(); sel.addRange(r);
-  }
-  function caretOffset(txt) {
-    var sel = window.getSelection();
-    if (!sel.rangeCount) return -1;
-    var r = sel.getRangeAt(0);
-    if (!txt.contains(r.startContainer) && r.startContainer !== txt) return -1;
-    var pre = r.cloneRange();
-    pre.selectNodeContents(txt);
-    pre.setEnd(r.startContainer, r.startOffset);
-    return pre.toString().length;
-  }
-
-  function renderHolidayPills(k) {
-    var box = $("holidayPills");
-    if (!box) return;
-    box.innerHTML = "";
-    var hol = holidaysOn(k);
-    hol.forEach(function (h) {
-      var p = document.createElement("span");
-      p.className = "holpill";
-      var ic = document.createElement("span");
-      ic.className = "holicon";
-      ic.setAttribute("aria-hidden", "true");
-      ic.textContent = h.icon;
-      p.appendChild(ic);
-      p.appendChild(document.createTextNode(h.name));
-      box.appendChild(p);
-    });
-    box.hidden = !hol.length;
-  }
-
-  function renderDay() {
-    var d = dateOf(selected);
-    $("dayTitle").textContent = DAYS[d.getDay()] + ", " + MON3[d.getMonth()] + " " + d.getDate();
-    renderHolidayPills(selected);
-    notesEl.innerHTML = "";
-    var list = dayNotes(selected);
-    emptyEl.hidden = list.length > 0;
-    list.forEach(function (n) { notesEl.appendChild(buildCard(n)); });
-  }
-
-  function applyColor(card, i) {
-    var c = colorOf(i);
-    card.style.setProperty("--body", c.body);
-    card.style.setProperty("--head", c.head);
-    card.style.setProperty("--ink", c.ink);
-    card.style.setProperty("--dot", c.dot);
-    card.dataset.color = ((i % 6) + 6) % 6;
-  }
-
-  function buildCard(note) {
-    var card = document.createElement("article");
-    card.className = "card";
-    card.dataset.id = note.id;
-    applyColor(card, note.colorIndex || 0);
-
-    var bar = document.createElement("div");
-    bar.className = "cardbar";
-    bar.innerHTML =
-      '<button class="tbtn color" type="button" data-act="color" aria-label="Change color">\u25CF</button>' +
-      '<button class="tbtn" type="button" data-act="bullet" aria-label="Bullet list">\u2022</button>' +
-      '<button class="tbtn" type="button" data-act="check" aria-label="Checklist">\u2611</button>' +
-      '<button class="tbtn star" type="button" data-act="star" aria-label="Saved">\u2606</button>' +
-      '<button class="tbtn del" type="button" data-act="del" aria-label="Delete note">\u00D7</button>';
-    card.appendChild(bar);
-    updateStar(card, note);
-
-    var pal = document.createElement("div");
-    pal.className = "palette";
-    pal.hidden = true;
-    COLORS.forEach(function (c, i) {
-      var s = document.createElement("button");
-      s.type = "button";
-      s.className = "swatch" + (i === (((note.colorIndex || 0) % 6) + 6) % 6 ? " on" : "");
-      s.style.setProperty("--sw", c.dot);
-      s.dataset.color = i;
-      s.setAttribute("aria-label", c.name);
-      pal.appendChild(s);
-    });
-    card.appendChild(pal);
-
-    var conf = document.createElement("div");
-    conf.className = "confirm";
-    conf.hidden = true;
-    conf.innerHTML = '<span>Delete this note?</span><button type="button" data-act="keep">Keep</button><button type="button" class="yes" data-act="delyes">Delete</button>';
-    card.appendChild(conf);
-
-    var lines = document.createElement("div");
-    lines.className = "lines";
-    parseLines(note.text).forEach(function (l) { lines.appendChild(makeLine(l.type, l.text)); });
-    card.appendChild(lines);
-    updateBlank(lines);
-    return card;
-  }
-  function updateStar(card, note) {
-    var b = card.querySelector(".star");
-    var on = !!savedFor(note);
-    b.textContent = on ? "\u2605" : "\u2606";
-    b.classList.toggle("on", on);
-    b.setAttribute("aria-pressed", on ? "true" : "false");
-    b.title = on ? "Saved" : "Save";
-  }
-
-  function commit(card) {
-    var f = findNote(card.dataset.id);
-    if (!f) return;
-    f.note.text = serialize(card.querySelector(".lines"));
-    f.note.updatedAt = Date.now();
-    syncSaved(f.note, null);
-    updateBlank(card.querySelector(".lines"));
-    save();
-  }
-
-  // remember last focused line per card
-  var lastLine = null;
-  notesEl.addEventListener("focusin", function (e) {
-    var ln = e.target.closest(".line");
-    if (ln) lastLine = ln;
-  });
-  notesEl.addEventListener("input", function (e) {
-    var card = e.target.closest(".card");
-    if (!card || !e.target.classList.contains("txt")) return;
-    // Normalize stray <br>/<div> some browsers insert
-    var txt = e.target;
-    if (txt.querySelector("br,div")) {
-      var t = txt.textContent;
-      txt.textContent = t;
-      caretTo(txt, true);
-    }
-    commit(card);
-  });
-
-  function activeLine(card) {
-    var a = document.activeElement;
-    if (a && card.contains(a)) { var ln = a.closest(".line"); if (ln) return ln; }
-    if (lastLine && card.contains(lastLine) && lastLine.isConnected) return lastLine;
-    var ls = card.querySelectorAll(".line");
-    return ls[ls.length - 1];
-  }
-
-  // toolbar buttons: keep keyboard focus from jumping away
-  notesEl.addEventListener("pointerdown", function (e) {
-    var b = e.target.closest(".tbtn, .swatch, .pfx");
-    if (b) e.preventDefault();
-  });
-  notesEl.addEventListener("mousedown", function (e) {
-    var b = e.target.closest(".tbtn, .swatch, .pfx");
-    if (b) e.preventDefault();
-  });
-
-  function togglePrefix(card, kind) {
-    var ln = activeLine(card);
-    if (!ln) return;
-    var ty = ln.dataset.type;
-    var next;
-    if (kind === "bullet") next = ty === "bullet" ? "plain" : "bullet";
-    else next = (ty === "un" || ty === "ck") ? "plain" : "un";
-    var focused = document.activeElement === ln.querySelector(".txt");
-    var off = focused ? caretOffset(ln.querySelector(".txt")) : -1;
-    var nl = setLineType(ln, next);
-    lastLine = nl;
-    if (focused) caretTo(nl.querySelector(".txt"), off < 0, off);
-    commit(card);
-  }
-
-  function toggleCheck(pfx) {
-    var ln = pfx.closest(".line");
-    var card = pfx.closest(".card");
-    var ty = ln.dataset.type === "ck" ? "un" : "ck";
-    ln.dataset.type = ty;
-    ln.classList.toggle("done", ty === "ck");
-    pfx.textContent = ty === "ck" ? "\u2611" : "\u2610";
-    pfx.setAttribute("aria-checked", ty === "ck" ? "true" : "false");
-    commit(card);
-  }
-
-  notesEl.addEventListener("click", function (e) {
-    var pfx = e.target.closest(".pfx");
-    if (pfx) {
-      var ln = pfx.closest(".line");
-      if (ln.dataset.type === "un" || ln.dataset.type === "ck") toggleCheck(pfx);
-      else ln.querySelector(".txt").focus();
-      return;
-    }
-    var card = e.target.closest(".card");
-    if (!card) return;
-    var sw = e.target.closest(".swatch");
-    if (sw) {
-      var f = findNote(card.dataset.id);
-      if (!f) return;
-      f.note.colorIndex = +sw.dataset.color;
-      f.note.updatedAt = Date.now();
-      applyColor(card, f.note.colorIndex);
-      card.querySelectorAll(".swatch").forEach(function (s) { s.classList.toggle("on", s === sw); });
-      card.querySelector(".palette").hidden = true;
-      syncSaved(f.note, null);
-      save();
-      renderCalendar();
-      return;
-    }
-    var b = e.target.closest("[data-act]");
-    if (b) {
-      var act = b.dataset.act;
-      if (act === "color") { var p = card.querySelector(".palette"); p.hidden = !p.hidden; }
-      else if (act === "bullet") togglePrefix(card, "bullet");
-      else if (act === "check") togglePrefix(card, "check");
-      else if (act === "star") toggleStar(card);
-      else if (act === "del") { card.querySelector(".confirm").hidden = false; }
-      else if (act === "keep") { card.querySelector(".confirm").hidden = true; }
-      else if (act === "delyes") deleteNote(card);
-      return;
-    }
-    // tapping empty area of the card body focuses the last line
-    if (e.target.classList.contains("lines")) {
-      var ls = card.querySelectorAll(".txt");
-      caretTo(ls[ls.length - 1], true);
-    }
-  });
-
-  function toggleStar(card) {
-    var f = findNote(card.dataset.id);
-    if (!f) return;
-    var s = savedFor(f.note);
-    if (s) {
-      state.saved = state.saved.filter(function (x) { return x !== s; });
-      markDeleted("savedTombs", s.id);
-      if (s.sourceId && s.sourceId !== s.id) markDeleted("savedTombs", "src:" + s.sourceId);
-      delete f.note.savedId;
-      toast("Removed from Saved Notes");
-    } else {
-      state.saved.unshift({ id: f.note.id, sourceId: f.note.id, text: f.note.text, colorIndex: f.note.colorIndex || 0, date: f.date, updatedAt: Date.now() });
-      f.note.savedId = f.note.id;
-      toast("\u2605 Saved to Saved Notes");
-    }
-    save();
-    updateStar(card, f.note);
-  }
-
-  function deleteNote(card) {
-    var f = findNote(card.dataset.id);
-    if (f) {
-      f.list.splice(f.index, 1);
-      markDeleted("tombs", f.note.id);
-      cleanDays();
-      save();
-    }
-    card.remove();
-    emptyEl.hidden = dayNotes(selected).length > 0;
-    renderCalendar();
-  }
-
-  // Enter / Backspace handling inside line editors
-  notesEl.addEventListener("keydown", function (e) {
-    var txt = e.target.closest && e.target.closest(".txt");
-    if (!txt) return;
-    var ln = txt.closest(".line");
-    var card = txt.closest(".card");
-    var lines = card.querySelector(".lines");
-    if (e.key === "Enter") {
-      e.preventDefault();
-      var off = caretOffset(txt); if (off < 0) off = txt.textContent.length;
-      var full = txt.textContent;
-      var ty = ln.dataset.type;
-      if (ty !== "plain" && !full.trim() && off === full.length) {
-        var pl = setLineType(ln, "plain");
-        lastLine = pl;
-        caretTo(pl.querySelector(".txt"), false, 0);
-        commit(card);
-        return;
-      }
-      txt.textContent = full.slice(0, off);
-      var nt = ty === "bullet" ? "bullet" : (ty === "un" || ty === "ck") ? "un" : "plain";
-      var nl = makeLine(nt, full.slice(off));
-      ln.after(nl);
-      lastLine = nl;
-      caretTo(nl.querySelector(".txt"), false, 0);
-      commit(card);
-    } else if (e.key === "Backspace") {
-      var off2 = caretOffset(txt);
-      var sel = window.getSelection();
-      if (off2 !== 0 || (sel.rangeCount && !sel.getRangeAt(0).collapsed)) return;
-      e.preventDefault();
-      if (ln.dataset.type !== "plain") {
-        var p2 = setLineType(ln, "plain");
-        lastLine = p2;
-        caretTo(p2.querySelector(".txt"), false, 0);
-        commit(card);
-        return;
-      }
-      var prev = ln.previousElementSibling;
-      if (!prev) return;
-      var pt = prev.querySelector(".txt");
-      var plen = pt.textContent.length;
-      pt.textContent = pt.textContent + txt.textContent;
-      ln.remove();
-      lastLine = prev;
-      caretTo(pt, false, plen);
-      commit(card);
-    }
-  });
-
-  // Paste plain text (split into lines, keeping list prefixes)
-  notesEl.addEventListener("paste", function (e) {
-    var txt = e.target.closest && e.target.closest(".txt");
-    if (!txt) return;
-    e.preventDefault();
-    var data = (e.clipboardData || window.clipboardData).getData("text/plain").replace(/\r\n?/g, "\n");
-    var ln = txt.closest(".line");
-    var card = txt.closest(".card");
-    var off = caretOffset(txt); if (off < 0) off = txt.textContent.length;
-    var full = txt.textContent;
-    var parts = data.split("\n");
-    if (parts.length === 1) {
-      txt.textContent = full.slice(0, off) + parts[0] + full.slice(off);
-      caretTo(txt, false, off + parts[0].length);
-    } else {
-      txt.textContent = full.slice(0, off) + parts[0];
-      var cur = ln;
-      for (var i = 1; i < parts.length; i++) {
-        var pl = parseLines(parts[i])[0];
-        var t = pl.text;
-        if (i === parts.length - 1) t += full.slice(off);
-        var nl = makeLine(pl.type, t);
-        cur.after(nl);
-        cur = nl;
-      }
-      caretTo(cur.querySelector(".txt"), false, parseLines(parts[parts.length - 1])[0].text.length);
-      lastLine = cur;
-    }
-    commit(card);
-  });
-
-  $("newNote").addEventListener("click", function () {
-    var list = dayNotes(selected, true);
-    var n = { id: uid(), text: "", colorIndex: list.length % COLORS.length, createdAt: Date.now(), updatedAt: Date.now() };
-    list.push(n);
-    save();
-    renderDay();
-    renderCalendar();
-    var card = notesEl.querySelector('.card[data-id="' + n.id + '"]');
-    if (card) {
-      var t = card.querySelector(".txt");
-      caretTo(t, true);
-      card.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }
-  });
-
-  // ---------- Open Note sheet ----------
-  var scrim = $("scrim"), sheet = $("sheet"), sheetList = $("sheetList");
-  var tab = state.lastTab || "past";
-
-  function openSheet() {
-    tab = state.lastTab || "past";
-    $("resetChecks").checked = state.resetChecks !== false;
-    var d = dateOf(selected);
-    $("sheetDay").textContent = DAYS[d.getDay()] + ", " + MON3[d.getMonth()] + " " + d.getDate();
-    renderSheet();
-    scrim.hidden = false; sheet.hidden = false;
-    document.body.style.overflow = "hidden";
-  }
-  function closeSheet() {
-    scrim.hidden = true; sheet.hidden = true;
-    document.body.style.overflow = "";
-  }
-  function preview(text) { return String(text || "").replace(/\s+$/, ""); }
-
-  function renderSheet() {
-    $("tabPast").classList.toggle("on", tab === "past");
-    $("tabSaved").classList.toggle("on", tab === "saved");
-    $("tabPast").setAttribute("aria-selected", tab === "past");
-    $("tabSaved").setAttribute("aria-selected", tab === "saved");
-    sheetList.innerHTML = "";
-    var items = [];
-    if (tab === "past") {
-      Object.keys(state.days).forEach(function (k) {
-        if (k === selected) return;
-        state.days[k].forEach(function (n, i) { items.push({ kind: "past", date: k, note: n, i: i }); });
-      });
-      items.sort(function (a, b) {
-        if (a.date !== b.date) return a.date < b.date ? 1 : -1;
-        return b.i - a.i;
-      });
-    } else {
-      state.saved.slice().sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); }).forEach(function (s) {
-        items.push({ kind: "saved", date: s.date, note: s });
-      });
-    }
-    if (!items.length) {
-      var em = document.createElement("div");
-      em.className = "sheetempty";
-      em.textContent = tab === "past" ? "No notes from other days yet." : "No saved notes yet. Tap \u2606 on a note to keep it here for reuse.";
-      sheetList.appendChild(em);
-      return;
-    }
-    items.forEach(function (it) {
-      var b = document.createElement("button");
-      b.type = "button";
-      b.className = "pick";
-      var dot = document.createElement("span");
-      dot.className = "pdot";
-      dot.style.background = colorOf(it.note.colorIndex || 0).dot;
-      b.appendChild(dot);
-      var body = document.createElement("span");
-      body.className = "pbody";
-      if (it.date) {
-        var dd = dateOf(it.date);
-        var badge = document.createElement("span");
-        badge.className = "pdate";
-        badge.textContent = (it.kind === "saved" ? "\u2605 " : "") + DAYS[dd.getDay()].slice(0, 3) + ", " + MON3[dd.getMonth()] + " " + dd.getDate() + (dd.getFullYear() !== new Date().getFullYear() ? ", " + dd.getFullYear() : "");
-        body.appendChild(badge);
-      }
-      var tx = document.createElement("span");
-      var pv = preview(it.note.text);
-      tx.className = "ptext" + (pv ? "" : " blank");
-      tx.style.display = "-webkit-box";
-      tx.textContent = pv || "(empty note)";
-      body.appendChild(tx);
-      b.appendChild(body);
-      b.addEventListener("click", function () { copyToSelected(it.note); });
-      sheetList.appendChild(b);
-    });
-  }
-  function copyToSelected(src) {
-    var text = src.text || "";
-    if ($("resetChecks").checked) text = text.replace(/\u2611/g, "\u2610");
-    var list = dayNotes(selected, true);
-    var n = { id: uid(), text: text, colorIndex: src.colorIndex || 0, createdAt: Date.now(), updatedAt: Date.now() };
-    if (src.sourceId || src.id) { /* copies are independent; starring later creates its own saved entry */ }
-    list.push(n);
-    save();
-    closeSheet();
-    renderDay();
-    renderCalendar();
-    var card = notesEl.querySelector('.card[data-id="' + n.id + '"]');
-    if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    toast("Added to " + $("dayTitle").textContent);
-  }
-  $("openNote").addEventListener("click", openSheet);
-  $("sheetClose").addEventListener("click", closeSheet);
-  scrim.addEventListener("click", closeSheet);
-  $("tabPast").addEventListener("click", function () { tab = "past"; state.lastTab = tab; save(); renderSheet(); });
-  $("tabSaved").addEventListener("click", function () { tab = "saved"; state.lastTab = tab; save(); renderSheet(); });
-  $("resetChecks").addEventListener("change", function () { state.resetChecks = this.checked; save(); });
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !sheet.hidden) closeSheet(); });
-
-  var toastTimer = null;
-  function toast(msg) {
-    var t = $("toast");
-    t.textContent = msg;
-    t.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.hidden = true; }, 1600);
-  }
-
-  function renderAll() { renderCalendar(); renderDay(); }
-
-  // If the app stays open past midnight, refresh "today" highlight
-  var lastToday = todayKey();
-  setInterval(function () { var t = todayKey(); if (t !== lastToday) { lastToday = t; renderCalendar(); } }, 60000);
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) { lastToday = todayKey(); renderCalendar(); } });
-
-  renderAll();
-
-  window.DailyCalendar = {
-    KEY: KEY,
-    META_KEY: META_KEY,
-    getState: function () { return state; },
-    getMeta: getMeta,
-    saveMeta: saveMeta,
-    // replace local state with synced data (does not trigger an upload by itself)
-    applyState: function (next) {
-      state.days = next.days && typeof next.days === "object" ? next.days : {};
-      state.saved = Array.isArray(next.saved) ? next.saved : [];
-      if (typeof next.resetChecks === "boolean") state.resetChecks = next.resetChecks;
-      if (next.lastTab === "saved" || next.lastTab === "past") state.lastTab = next.lastTab;
-      cleanDays();
-      try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
-    },
-    refresh: function () {
-      renderCalendar();
-      var ae = document.activeElement;
-      var editing = ae && notesEl.contains(ae) && ae.classList && ae.classList.contains("txt");
-      if (!editing) { renderDay(); if (!sheet.hidden) renderSheet(); return; }
-      // typing: redraw the day's notes but keep the caret in the same spot of the same note
-      var card = ae.closest(".card");
-      var id = card && card.dataset.id;
-      var f = id && findNote(id);
-      if (!f) { renderDay(); return; }
-      var domText = serialize(card.querySelector(".lines"));
-      var ln = ae.closest(".line");
-      var lineIdx = Array.prototype.indexOf.call(card.querySelectorAll(".line"), ln);
-      var off = caretOffset(ae);
-      void domText; // every keystroke is committed to state, so the merged state is the truth
-      var palOpen = !card.querySelector(".palette").hidden;
-      renderDay();
-      var nc = notesEl.querySelector('.card[data-id="' + id + '"]');
-      if (!nc) return; // note was deleted elsewhere
-      if (palOpen) nc.querySelector(".palette").hidden = false;
-      var txts = nc.querySelectorAll(".line .txt");
-      var t = txts[Math.min(Math.max(lineIdx, 0), txts.length - 1)];
-      if (t) caretTo(t, off < 0, off);
-      lastLine = t ? t.closest(".line") : null;
-    },
-    isEditing: function () {
-      var ae = document.activeElement;
-      return !!(ae && notesEl.contains(ae) && ae.classList && ae.classList.contains("txt"));
-    },
-    toast: toast
+  // ---------- coupon kinds ----------
+  var KINDS = {
+    bogo: { label: "Buy 1 get 1 free", short: "BOGO" },
+    buyget: { label: "Buy X get Y free", short: "Buy X get Y" },
+    bogohalf: { label: "Buy 1 get 1 % off", short: "BOGO % off" },
+    multi: { label: "X for $Y (like 2 for $5)", short: "X for $Y" },
+    pct: { label: "% off", short: "% off" },
+    dollar: { label: "$ off", short: "$ off" },
+    free: { label: "Free item", short: "Free" },
+    sale: { label: "Sale price", short: "Sale" },
+    rebate: { label: "Cash back / rebate", short: "Cash back" }
   };
-  if (window.DailyCalendarSync) { try { window.DailyCalendarSync.start(); } catch (e) {} }
+  var REDEEM = {
+    store: { label: "Just buy it (no clipping)", how: "Nothing to clip. Buy it and the price comes off at the register or online." },
+    digital: { label: "Digital coupon (clip in app)", how: "Clip it first in the store's app or website while signed in. It comes off when you check out with your account or phone number." },
+    code: { label: "Promo code (online)", how: "Type the code at online checkout." },
+    printable: { label: "Paper / printable coupon", how: "Bring the paper or printed coupon and hand it over at the register." },
+    app: { label: "Show in app at checkout", how: "Open the store's app and show or scan the coupon at checkout." }
+  };
+  function n2(v, d) { var x = num(v); return x == null ? d : x; }
+  function howText(c) {
+    var v = n2(c.value, 0), B = n2(c.buy, 1), G = n2(c.get, 1), N = n2(c.buy, 2), Y = n2(c.value, 0), s = "";
+    switch (c.kind) {
+      case "bogo": s = "<b>Buy 1, get 1 free.</b> Put 2 in your cart; the second one (the cheaper one if prices differ) rings up free, so each costs half. Most stores need you to buy both."; break;
+      case "buyget": s = "<b>Buy " + B + ", get " + G + " free.</b> Put " + (B + G) + " in your cart and you only pay for " + B + "."; break;
+      case "bogohalf": v = v || 50; s = "<b>Buy 1, get 1 " + v + "% off.</b> The second item is " + v + "% off, so you save " + (v / 2) + "% across the two."; break;
+      case "multi": s = "<b>" + N + " for " + money(Y) + ".</b> That works out to " + money(Y / (N || 1)) + " each. Many stores give that price even if you buy fewer, unless the tag says \u201cmust buy " + N + "\u201d."; break;
+      case "pct": s = "<b>" + (v || "?") + "% off.</b> You pay " + (100 - v) + "% of the price. Check which sizes or brands it covers."; break;
+      case "dollar": s = "<b>" + money(v) + " off" + (c.buy && n2(c.buy, 1) > 1 ? " when you buy " + c.buy : "") + ".</b> Comes off at checkout. Most coupons are one per item, per checkout."; break;
+      case "free": s = "<b>Free item.</b> Usually needs a coupon clipped first or a qualifying purchase."; break;
+      case "rebate": s = "<b>Cash back.</b> You pay the price, then get " + (v ? money(v) : "money") + " back in the app (like Ibotta or Fetch) after you scan your receipt."; break;
+      default: s = "<b>Sale price.</b> No coupon needed. You can often add a coupon on top.";
+    }
+    var r = REDEEM[c.redeem] || REDEEM.store;
+    return s + "<br>" + esc(r.how);
+  }
+  // total you pay for qty items at regular price p
+  function calc(c, p, q) {
+    q = Math.max(1, Math.floor(q || 1));
+    var v = n2(c.value, 0), total;
+    switch (c.kind) {
+      case "bogo": case "buyget":
+        var B = c.kind === "bogo" ? 1 : n2(c.buy, 1), G = c.kind === "bogo" ? 1 : n2(c.get, 1), g = B + G;
+        var groups = Math.floor(q / g), rem = q % g; total = (groups * B + Math.min(rem, B)) * p; break;
+      case "bogohalf": v = v || 50; total = Math.floor(q / 2) * p * (2 - v / 100) + (q % 2) * p; break;
+      case "multi": var N = n2(c.buy, 2); total = q * (v / (N || 1)); break;
+      case "pct": total = q * p * (1 - v / 100); break;
+      case "dollar": total = q >= n2(c.buy, 1) ? Math.max(0, q * p - v) : q * p; break;
+      case "free": total = Math.max(0, q - 1) * p; break;
+      case "rebate": total = Math.max(0, q * p - v); break;
+      default: total = q * p;
+    }
+    return total;
+  }
+
+  // ---------- tabs ----------
+  var TITLES = { coupons: "Coupons", saved: "Saved coupons", finder: "Item finder" };
+  var tab = "coupons";
+  function showTab(t) {
+    tab = t;
+    ["coupons", "saved", "finder"].forEach(function (k) { $("view-" + k).hidden = k !== t; });
+    Array.prototype.forEach.call(document.querySelectorAll(".tabbtn"), function (b) { b.classList.toggle("on", b.getAttribute("data-tab") === t); });
+    $("title").textContent = TITLES[t];
+    $("topSub").textContent = t === "finder" ? "Near " + HOME.name + " " + HOME.zip : "";
+    if (t === "saved") renderSaved();
+    if (t === "finder") renderRecent();
+    try { sessionStorage.setItem("deals_tab", t); } catch (e) {}
+    window.scrollTo(0, 0);
+  }
+  Array.prototype.forEach.call(document.querySelectorAll(".tabbtn"), function (b) { b.addEventListener("click", function () { showTab(b.getAttribute("data-tab")); }); });
+
+  // ---------- deals feed ----------
+  var feed = { deals: [], updated: null, sources: [] }, feedLoaded = false;
+  var typeFilter = "all", storeFilter = "all";
+  var TYPE_CHIPS = [["all", "All"], ["bogo", "BOGO / 2 for 1"], ["multi", "X for $Y"], ["pct", "% off"], ["dollar", "$ off"], ["digital", "Digital coupons"], ["code", "Promo codes"], ["free", "Freebies"], ["rebate", "Cash back"]];
+  var KIND_ORDER = ["bogohalf", "bogo", "multi", "pct", "dollar", "free", "rebate"];
+  function dealKind(d) {
+    var t = d.types || [];
+    for (var i = 0; i < KIND_ORDER.length; i++) if (t.indexOf(KIND_ORDER[i]) >= 0) return KIND_ORDER[i];
+    return "sale";
+  }
+  function dealRedeem(d) { var t = d.types || []; return t.indexOf("code") >= 0 ? "code" : t.indexOf("digital") >= 0 ? "digital" : "store"; }
+  function dealValues(d) {
+    var t = d.title + " " + (d.desc || ""), o = {};
+    var m = t.match(/(\d+)\s+for\s+\$(\d+(?:\.\d+)?)/i); if (m) { o.buy = m[1]; o.value = m[2]; }
+    var k = dealKind(d);
+    if (k === "pct" || k === "bogohalf") { m = t.match(/(\d+)\s*%\s*off/i); if (m) o.value = m[1]; }
+    if (k === "dollar") { m = t.match(/\$(\d+(?:\.\d+)?)\s*off/i); if (m) o.value = m[1]; }
+    if (k === "rebate") { m = t.match(/\$(\d+(?:\.\d+)?)\s*(?:back|cash ?back|ibotta)/i); if (m) o.value = m[1]; }
+    return o;
+  }
+  function couponFromDeal(d) {
+    var v = dealValues(d);
+    return { id: "f" + d.id, from: "deal", title: d.title, store: d.store || "", kind: dealKind(d), redeem: dealRedeem(d), value: v.value || "", buy: v.buy || "", get: "", code: "", expires: d.expires ? d.expires.slice(0, 10) : "", notes: d.desc || "", link: safeUrl(d.link), price: d.price, saved: new Date().toISOString(), used: false };
+  }
+  function isSaved(id) { return state.saved.some(function (c) { return c.id === id; }); }
+  function loadFeed() {
+    var bucket = Math.floor(Date.now() / 300000);
+    fetch("data/deals.json?b=" + bucket, { cache: "no-cache" }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }).then(function (j) {
+      feed = j && Array.isArray(j.deals) ? j : feed; feedLoaded = true; renderChips(); renderDeals();
+    }).catch(function () { feedLoaded = true; $("dealMeta").textContent = "Couldn't load deals right now. Pull down or reopen to try again."; });
+  }
+  function renderChips() {
+    $("typeChips").innerHTML = TYPE_CHIPS.map(function (c) { return '<button class="chip' + (typeFilter === c[0] ? " on" : "") + '" data-type="' + c[0] + '" type="button">' + esc(c[1]) + "</button>"; }).join("");
+    var counts = {};
+    feed.deals.forEach(function (d) { if (d.store) counts[d.store] = (counts[d.store] || 0) + 1; });
+    var stores = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; }).slice(0, 14);
+    $("storeChips").innerHTML = '<button class="chip' + (storeFilter === "all" ? " on" : "") + '" data-store="all" type="button">All stores</button>' + stores.map(function (s) { return '<button class="chip' + (storeFilter === s ? " on" : "") + '" data-store="' + esc(s) + '" type="button">' + esc(s) + " " + counts[s] + "</button>"; }).join("");
+  }
+  $("typeChips").addEventListener("click", function (e) { var b = e.target.closest("[data-type]"); if (!b) return; typeFilter = b.getAttribute("data-type"); renderChips(); renderDeals(); });
+  $("storeChips").addEventListener("click", function (e) { var b = e.target.closest("[data-store]"); if (!b) return; storeFilter = b.getAttribute("data-store"); renderChips(); renderDeals(); });
+  $("dealSearch").addEventListener("input", function () { renderDeals(); });
+  function tagsHtml(d) {
+    var out = [], k = dealKind(d);
+    if (k !== "sale") out.push('<span class="tag ' + k + '">' + esc(KINDS[k].short) + "</span>");
+    (d.types || []).forEach(function (t) { if (t === "digital") out.push('<span class="tag digital">Digital coupon</span>'); if (t === "code") out.push('<span class="tag code">Promo code</span>'); });
+    if (k === "sale" && out.length === 0) out.push('<span class="tag">Sale</span>');
+    if (d.store) out.push('<span class="tag store">' + esc(d.store) + "</span>");
+    return out.join("");
+  }
+  function dealCard(d) {
+    var img = safeUrl(d.img), link = safeUrl(d.link), saved = isSaved("f" + d.id), c = couponFromDeal(d);
+    return '<article class="deal">' + (img ? '<img src="' + esc(img) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">' : "") +
+      '<div class="body"><p class="t">' + esc(d.title) + '</p><div class="tags">' + tagsHtml(d) + "</div>" +
+      (d.desc ? '<p class="d">' + esc(d.desc) + "</p>" : "") +
+      '<details><summary class="small">How this deal works</summary><div class="how">' + howText(c) + "</div></details>" +
+      '<div class="row" style="margin-top:8px">' + (d.price != null ? '<span class="price">' + money(d.price) + "</span>" : "") +
+      '<span class="small">' + esc(d.source) + (d.date ? " · " + esc(ago(d.date)) : "") + "</span></div>" +
+      '<div class="row" style="margin-top:8px">' + (link ? '<a class="btn sm" href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">Open deal ↗</a>' : "") +
+      '<button class="btn sm' + (saved ? " on" : "") + '" data-save="' + esc(d.id) + '" type="button">' + (saved ? "★ Saved" : "☆ Save") + "</button></div></div></article>";
+  }
+  function filteredDeals() {
+    var ws = words($("dealSearch").value);
+    return feed.deals.filter(function (d) {
+      if (typeFilter !== "all" && (d.types || []).indexOf(typeFilter) < 0 && !(typeFilter === "bogo" && (d.types || []).indexOf("bogohalf") >= 0)) return false;
+      if (storeFilter !== "all" && d.store !== storeFilter) return false;
+      if (ws.length && !matches(d.title + " " + d.desc + " " + d.store, ws)) return false;
+      return true;
+    });
+  }
+  var shown = 40;
+  function renderDeals() {
+    var list = filteredDeals();
+    $("dealMeta").textContent = feed.updated ? list.length + " deals · updated " + ago(feed.updated) + " · from DealNews and Hip2Save" : "No deals loaded yet.";
+    if (!list.length) { $("dealList").innerHTML = '<div class="empty">No deals match. Try another word or filter, or check your stores\u2019 own coupon pages below.</div>'; return; }
+    $("dealList").innerHTML = list.slice(0, shown).map(dealCard).join("") + (list.length > shown ? '<button class="btn wide" id="moreDeals" type="button">Show more (' + (list.length - shown) + ")</button>" : "");
+  }
+  $("dealList").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-save]");
+    if (b) {
+      var id = b.getAttribute("data-save"), d = feed.deals.filter(function (x) { return x.id === id; })[0];
+      if (!d) return;
+      if (isSaved("f" + id)) { state.saved = state.saved.filter(function (c) { return c.id !== "f" + id; }); toast("Removed from saved"); }
+      else { state.saved.unshift(couponFromDeal(d)); toast("Saved to your coupons"); }
+      save(); updateBadge(); renderDeals(); return;
+    }
+    if (e.target.id === "moreDeals") { shown += 40; renderDeals(); }
+  });
+
+  var COUPON_LINKS = [
+    ["H-E-B", "Digital coupons", "https://www.heb.com/static-page/digital-coupons"],
+    ["Target", "Target Circle deals", "https://www.target.com/circle"],
+    ["Walmart", "Deals", "https://www.walmart.com/shop/deals"],
+    ["Amazon", "Clip coupons", "https://www.amazon.com/coupons"],
+    ["CVS", "ExtraCare deals", "https://www.cvs.com/extracare/home"],
+    ["Walgreens", "Digital coupons", "https://www.walgreens.com/offers/offers.jsp"],
+    ["Costco", "Member deals", "https://www.costco.com/online-offers.html"],
+    ["Dollar General", "Site", "https://www.dollargeneral.com/"],
+    ["Coupons.com", "Printable", "https://www.coupons.com/"],
+    ["Ibotta", "Cash back", "https://ibotta.com/"]
+  ];
+  $("couponLinks").innerHTML = COUPON_LINKS.map(function (l) { return '<a href="' + esc(l[2]) + '" target="_blank" rel="noopener noreferrer">' + esc(l[0]) + " <span>" + esc(l[1]) + " ↗</span></a>"; }).join("");
+
+  // ---------- saved coupons ----------
+  function daysLeft(c) {
+    if (!c.expires) return null;
+    var e = new Date(c.expires + "T23:59:59"), now = new Date();
+    return Math.ceil((e - now) / 86400000);
+  }
+  function updateBadge() { var n = state.saved.filter(function (c) { return !c.used && !(daysLeft(c) != null && daysLeft(c) < 0); }).length; $("savedCount").textContent = n; $("savedCount").hidden = !n; }
+  function couponCard(c, past) {
+    var dl = daysLeft(c), expHtml = "";
+    if (dl != null) expHtml = dl < 0 ? '<span class="exp gone">Expired</span>' : dl === 0 ? '<span class="exp soon">Ends today</span>' : '<span class="exp' + (dl <= 3 ? " soon" : "") + '">' + dl + " day" + (dl === 1 ? "" : "s") + " left</span>";
+    if (c.used) expHtml = '<span class="exp">Used</span>';
+    var link = safeUrl(c.link);
+    return '<article class="coupon' + (past ? " past" : dl != null && dl <= 3 ? " soon" : "") + '" data-id="' + esc(c.id) + '">' +
+      '<p class="t">' + esc(c.title || c.item || "Coupon") + "</p>" +
+      '<div class="tags">' + (KINDS[c.kind] && c.kind !== "sale" ? '<span class="tag ' + esc(c.kind) + '">' + esc(KINDS[c.kind].short) + "</span>" : '<span class="tag">Sale</span>') +
+      (c.redeem && c.redeem !== "store" ? '<span class="tag digital">' + esc(REDEEM[c.redeem] ? REDEEM[c.redeem].label.split(" (")[0] : "") + "</span>" : "") +
+      (c.store ? '<span class="tag store">' + esc(c.store) + "</span>" : "") + expHtml + "</div>" +
+      '<div class="how">' + howText(c) + "</div>" +
+      (c.code ? '<div class="row" style="margin-bottom:8px"><span class="code">' + esc(c.code) + '</span><button class="btn sm" data-act="copy" type="button">Copy code</button></div>' : "") +
+      (c.notes ? '<p class="small">' + esc(c.notes) + "</p>" : "") +
+      (past ? "" : '<div class="calc">Regular price $<input type="text" inputmode="decimal" data-calc="p" placeholder="0.00" value="' + esc(c.price != null && c.kind !== "multi" ? c.price : "") + '"> × <input type="number" min="1" data-calc="q" value="' + (c.kind === "bogo" || c.kind === "bogohalf" ? 2 : c.kind === "buyget" ? n2(c.buy, 1) + n2(c.get, 1) : c.kind === "multi" ? n2(c.buy, 2) : 1) + '" style="width:60px"> <output data-calc="o"></output></div>') +
+      '<div class="row">' + (link ? '<a class="btn sm" href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">Open ↗</a>' : "") +
+      (past ? '<button class="btn sm" data-act="restore" type="button">Put back</button>' : '<button class="btn sm" data-act="used" type="button">✓ Mark used</button><button class="btn sm" data-act="edit" type="button">Edit</button>') +
+      '<button class="btn sm danger" data-act="del" type="button">Delete</button></div></article>';
+  }
+  function runCalc(card) {
+    var c = state.saved.filter(function (x) { return x.id === card.getAttribute("data-id"); })[0];
+    var p = card.querySelector('[data-calc="p"]'), q = card.querySelector('[data-calc="q"]'), o = card.querySelector('[data-calc="o"]');
+    if (!c || !o) return;
+    var price = num(p.value), qty = num(q.value) || 1;
+    if (c.kind !== "multi" && price == null) { o.textContent = ""; return; }
+    var total = calc(c, price || 0, qty), full = (price || 0) * qty;
+    o.textContent = "= you pay " + money(total) + " (" + money(total / qty) + " each)" + (full > total && c.kind !== "multi" ? ", save " + money(full - total) : "");
+  }
+  function renderSaved() {
+    var sort = $("savedSort").value;
+    var active = state.saved.filter(function (c) { var d = daysLeft(c); return !c.used && !(d != null && d < 0); });
+    var past = state.saved.filter(function (c) { return active.indexOf(c) < 0; });
+    active.sort(function (a, b) {
+      if (sort === "new") return (b.saved || "").localeCompare(a.saved || "");
+      if (sort === "store") return (a.store || "~").localeCompare(b.store || "~");
+      var da = daysLeft(a), db = daysLeft(b); return (da == null ? 9999 : da) - (db == null ? 9999 : db);
+    });
+    $("savedList").innerHTML = active.map(function (c) { return couponCard(c, false); }).join("");
+    $("savedEmpty").hidden = active.length > 0;
+    $("usedBox").hidden = !past.length;
+    $("usedSum").textContent = "Used and expired (" + past.length + ")";
+    $("usedList").innerHTML = past.map(function (c) { return couponCard(c, true); }).join("");
+    Array.prototype.forEach.call(document.querySelectorAll("#savedList .coupon"), runCalc);
+    updateBadge();
+  }
+  $("savedSort").addEventListener("change", renderSaved);
+  function savedClick(e) {
+    var card = e.target.closest(".coupon"); if (!card) return;
+    var b = e.target.closest("[data-act]"); if (!b) return;
+    var id = card.getAttribute("data-id"), c = state.saved.filter(function (x) { return x.id === id; })[0]; if (!c) return;
+    var act = b.getAttribute("data-act");
+    if (act === "used") { c.used = true; save(); renderSaved(); toast("Marked used"); }
+    else if (act === "restore") { c.used = false; if (daysLeft(c) != null && daysLeft(c) < 0) c.expires = ""; save(); renderSaved(); }
+    else if (act === "del") { if (confirm("Delete this coupon?")) { state.saved = state.saved.filter(function (x) { return x.id !== id; }); save(); renderSaved(); } }
+    else if (act === "edit") openCouponForm(c);
+    else if (act === "copy") { if (navigator.clipboard) navigator.clipboard.writeText(c.code).then(function () { toast("Code copied"); }, function () { toast(c.code); }); else toast(c.code); }
+  }
+  $("savedList").addEventListener("click", savedClick);
+  $("usedList").addEventListener("click", savedClick);
+  $("savedList").addEventListener("input", function (e) { var card = e.target.closest(".coupon"); if (card && e.target.hasAttribute("data-calc")) runCalc(card); });
+
+  // ---------- bottom sheet ----------
+  function openSheet(title, html) { $("sheetTitle").textContent = title; $("sheetBody").innerHTML = html; $("scrim").hidden = false; $("sheet").hidden = false; }
+  function closeSheet() { $("scrim").hidden = true; $("sheet").hidden = true; $("sheetBody").innerHTML = ""; }
+  $("scrim").addEventListener("click", closeSheet);
+  $("sheetClose").addEventListener("click", closeSheet);
+
+  function opt(obj, sel) { return Object.keys(obj).map(function (k) { return '<option value="' + k + '"' + (k === sel ? " selected" : "") + ">" + esc(obj[k].label) + "</option>"; }).join(""); }
+  function openCouponForm(c) {
+    var isNew = !c; c = c || { kind: "bogo", redeem: "digital" };
+    openSheet(isNew ? "Add my coupon" : "Edit coupon",
+      '<form id="cForm">' +
+      '<label class="fld"><span>Item or deal</span><input name="title" required placeholder="Tide Pods 42 ct" value="' + esc(c.title || "") + '"></label>' +
+      '<label class="fld"><span>Store</span><input name="store" list="storeList" placeholder="H-E-B, Walmart, Target…" value="' + esc(c.store || "") + '"></label>' +
+      '<datalist id="storeList">' + ["H-E-B", "Walmart", "Target", "Costco", "Sam's Club", "Amazon", "CVS", "Walgreens", "Dollar General", "Aldi", "Kroger", "Any store"].map(function (s) { return '<option value="' + esc(s) + '">'; }).join("") + "</datalist>" +
+      '<label class="fld"><span>Type of deal</span><select name="kind" id="cKind">' + opt(KINDS, c.kind) + "</select></label>" +
+      '<div class="two"><label class="fld" id="fBuy"><span id="lBuy">Buy</span><input name="buy" inputmode="decimal" value="' + esc(c.buy || "") + '"></label>' +
+      '<label class="fld" id="fGet"><span>Get free</span><input name="get" inputmode="decimal" value="' + esc(c.get || "") + '"></label>' +
+      '<label class="fld" id="fVal"><span id="lVal">Amount</span><input name="value" inputmode="decimal" value="' + esc(c.value || "") + '"></label></div>' +
+      '<label class="fld"><span>How you use it</span><select name="redeem">' + opt(REDEEM, c.redeem) + "</select></label>" +
+      '<div class="two"><label class="fld"><span>Code (if any)</span><input name="code" autocapitalize="characters" value="' + esc(c.code || "") + '"></label>' +
+      '<label class="fld"><span>Expires</span><input name="expires" type="date" value="' + esc(c.expires || "") + '"></label></div>' +
+      '<label class="fld"><span>Notes</span><textarea name="notes" placeholder="Limit 4, must buy 2, etc.">' + esc(c.notes || "") + "</textarea></label>" +
+      '<div class="how" id="cHow"></div>' +
+      '<button class="btn primary wide" type="submit">' + (isNew ? "Save coupon" : "Save changes") + "</button></form>");
+    var f = $("cForm");
+    function sync() {
+      var k = f.kind.value;
+      $("fBuy").hidden = !(k === "buyget" || k === "multi" || k === "dollar");
+      $("fGet").hidden = k !== "buyget";
+      $("fVal").hidden = !(k === "bogohalf" || k === "multi" || k === "pct" || k === "dollar" || k === "rebate");
+      $("lBuy").textContent = k === "multi" ? "How many (X)" : k === "dollar" ? "Min. to buy" : "Buy";
+      $("lVal").textContent = k === "multi" ? "For $ (Y)" : k === "pct" || k === "bogohalf" ? "% off" : "$ amount";
+      $("cHow").innerHTML = howText({ kind: k, redeem: f.redeem.value, buy: f.buy.value, get: f.get.value, value: f.value.value });
+    }
+    f.addEventListener("input", sync); f.addEventListener("change", sync); sync();
+    f.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var o = isNew ? { id: "m" + uid(), from: "mine", saved: new Date().toISOString(), used: false } : c;
+      ["title", "store", "kind", "redeem", "buy", "get", "value", "code", "expires", "notes"].forEach(function (k) { o[k] = String(f[k].value || "").trim(); });
+      if (!o.title) return;
+      if (isNew) state.saved.unshift(o);
+      save(); closeSheet(); renderSaved(); toast(isNew ? "Coupon saved" : "Coupon updated");
+    });
+  }
+  $("addCoupon").addEventListener("click", function () { openCouponForm(null); });
+
+  // ---------- item finder ----------
+  function storeLinks(q) {
+    var e = encodeURIComponent(q);
+    return [
+      ["Google Shopping", "lowest price first", "https://www.google.com/search?tbm=shop&tbs=p_ord:p&q=" + e],
+      ["H-E-B", "", "https://www.heb.com/search/?q=" + e],
+      ["Walmart", "", "https://www.walmart.com/search?q=" + e],
+      ["Target", "", "https://www.target.com/s?searchTerm=" + e],
+      ["Costco", "", "https://www.costco.com/CatalogSearch?keyword=" + e],
+      ["Sam's Club", "", "https://www.samsclub.com/s/" + e],
+      ["Amazon", "", "https://www.amazon.com/s?k=" + e],
+      ["Walgreens", "", "https://www.walgreens.com/search/results.jsp?Ntt=" + e],
+      ["CVS", "", "https://www.cvs.com/search?searchTerm=" + e]
+    ];
+  }
+  function perItem(d) {
+    var m = (d.title || "").match(/(\d+)\s+for\s+\$(\d+(?:\.\d+)?)/i);
+    if (m && +m[1] > 1) return { price: +m[2] / +m[1], note: m[1] + " for $" + m[2] };
+    return { price: d.price, note: "" };
+  }
+  function withTimeout(url, ms) {
+    var ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var t = setTimeout(function () { if (ctl) ctl.abort(); }, ms || 15000);
+    return fetch(url, ctl ? { signal: ctl.signal } : {}).then(function (r) { clearTimeout(t); if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }, function (err) { clearTimeout(t); throw err; });
+  }
+  var searchId = 0, results = [], status = {};
+  function renderRecent() {
+    $("recentChips").innerHTML = state.recent.map(function (r) { return '<button class="chip" data-q="' + esc(r) + '" type="button">' + esc(r) + "</button>"; }).join("");
+  }
+  $("recentChips").addEventListener("click", function (e) { var b = e.target.closest("[data-q]"); if (b) { $("itemQ").value = b.getAttribute("data-q"); runSearch(); } });
+  $("finderForm").addEventListener("submit", function (e) { e.preventDefault(); runSearch(); });
+
+  function runSearch() {
+    var q = $("itemQ").value.trim(); if (!q) return;
+    $("itemQ").blur();
+    state.recent = [q].concat(state.recent.filter(function (r) { return r.toLowerCase() !== q.toLowerCase(); })).slice(0, 8); save(); renderRecent();
+    var id = ++searchId, ws = words(q);
+    results = []; opSeen = {}; status = { deals: "…", mine: "…", op: "Searching…", op2: "Searching…", upc: "Searching…" };
+    // 1. deals feed
+    var dl = feed.deals.filter(function (d) { return d.price != null && matches(d.title, ws); });
+    dl.forEach(function (d) { var pi = perItem(d); results.push({ src: "Deal", store: d.store || d.source, name: d.title, price: pi.price, note: (pi.note ? pi.note + " · " : "") + "deal price · " + ago(d.date), link: safeUrl(d.link) }); });
+    status.deals = dl.length;
+    // 2. my prices
+    var mine = state.myPrices.filter(function (p) { return matches(p.item, ws); });
+    mine.forEach(function (p) { results.push({ src: "Mine", store: p.store, name: p.item + (p.size ? " · " + p.size : ""), price: p.price, note: "price you saw · " + ago(p.date), mineId: p.id }); });
+    status.mine = mine.length;
+    renderResults(q, id);
+    // 3. Open Prices (Open Food Facts), by product
+    var off = "https://world.openfoodfacts.org/cgi/search.pl?search_terms=" + encodeURIComponent(q) + "&search_simple=1&action=process&json=1&page_size=40&fields=code,product_name,brands,quantity";
+    withTimeout(off, 20000).then(function (j) {
+      var prods = (j.products || []).filter(function (p) { return p.code; });
+      var names = {}; prods.forEach(function (p) { names[p.code] = [p.brands, p.product_name, p.quantity].filter(Boolean).join(" · "); });
+      var codes = prods.map(function (p) { return p.code; }).slice(0, 40);
+      if (!codes.length) return [];
+      return withTimeout("https://prices.openfoodfacts.org/api/v1/prices?currency=USD&size=60&order_by=price&product_code__in=" + codes.join(","), 20000).then(function (pj) { return (pj.items || []).map(function (it) { it._name = names[it.product_code]; return it; }); });
+    }).then(function (items) {
+      if (id !== searchId) return;
+      addOpenPrices(items); status.op = items.length; renderResults(q, id);
+    }).catch(function (e) { if (id !== searchId) return; status.op = "unavailable"; renderResults(q, id); });
+    // 4. Open Prices near home, filtered by name
+    withTimeout("https://prices.openfoodfacts.org/api/v1/prices?currency=USD&size=100&order_by=-date&lat=" + HOME.lat + "&lon=" + HOME.lon + "&radius_km=60", 20000).then(function (pj) {
+      if (id !== searchId) return;
+      var items = (pj.items || []).filter(function (it) { var p = it.product || {}; return matches([p.product_name, p.brands, it.product_name, it.category_tag].join(" "), ws); });
+      addOpenPrices(items); status.op2 = items.length; renderResults(q, id);
+    }).catch(function () { if (id !== searchId) return; status.op2 = "unavailable"; renderResults(q, id); });
+    // 5. UPCitemdb free lookup (store offers)
+    withTimeout("https://api.upcitemdb.com/prod/trial/search?type=product&match_mode=0&s=" + encodeURIComponent(q), 15000).then(function (j) {
+      if (id !== searchId) return;
+      var n = 0;
+      (j.items || []).slice(0, 6).forEach(function (it) {
+        (it.offers || []).forEach(function (o) {
+          var p = num(o.price); if (p == null || p <= 0) return;
+          if (o.condition && !/new/i.test(o.condition)) return;
+          n++;
+          results.push({ src: "UPCitemdb", store: o.merchant || o.domain || "Store", name: o.title || it.title, price: p, note: "listed price" + (o.updated_t ? " · seen " + ago(new Date(o.updated_t * 1000).toISOString()) : ""), link: safeUrl(o.link) });
+        });
+      });
+      status.upc = n; renderResults(q, id);
+    }).catch(function () { if (id !== searchId) return; status.upc = "unavailable"; renderResults(q, id); });
+  }
+  var opSeen = {};
+  function addOpenPrices(items) {
+    items.forEach(function (it) {
+      if (opSeen[it.id]) return; opSeen[it.id] = 1;
+      var loc = it.location || {}, p = it.product || {};
+      var store = loc.osm_brand || loc.osm_name || (loc.type === "ONLINE" ? loc.website_url : "") || "Store";
+      var where = [loc.osm_address_city, loc.osm_address_country_code === "US" ? "" : loc.osm_address_country].filter(Boolean).join(", ");
+      var name = it._name || [p.brands, p.product_name || it.product_name, p.quantity].filter(Boolean).join(" · ") || it.category_tag || "Item";
+      var price = num(it.price); if (price == null) return;
+      results.push({ src: "Open Prices", store: store + (where ? " (" + where + ")" : ""), name: name, price: price, note: (it.price_is_discounted ? "sale price · " : "") + (it.price_per === "KILOGRAM" ? "per kg · " : "") + "reported " + (it.date || ""), link: it.id ? "https://prices.openfoodfacts.org/prices/" + it.id : "" });
+    });
+  }
+  function renderResults(q, id) {
+    if (id !== searchId) return;
+    var rows = results.slice().sort(function (a, b) { return a.price - b.price; });
+    var pending = [status.op, status.op2, status.upc].some(function (s) { return s === "Searching…"; });
+    var h = "";
+    h += '<h3>Prices for \u201c' + esc(q) + '\u201d, cheapest first</h3>';
+    if (rows.length) {
+      h += '<div class="results">' + rows.map(function (r, i) {
+        var inner = '<span class="rank">' + (i + 1) + '</span><div class="mid"><div class="s">' + esc(r.store) + '</div><div class="n">' + esc(r.name) + '</div><div class="small"><span class="src">' + esc(r.src) + "</span>" + esc(r.note) + '</div></div><div class="p">' + money(r.price) + (r.mineId ? '<br><button class="btn sm danger" data-delprice="' + esc(r.mineId) + '" type="button">Remove</button>' : "") + "</div>";
+        return r.link ? '<a class="pr' + (i === 0 ? " best" : "") + '" href="' + esc(r.link) + '" target="_blank" rel="noopener noreferrer">' + inner + "</a>" : '<div class="pr' + (i === 0 ? " best" : "") + '">' + inner + "</div>";
+      }).join("") + "</div>";
+    } else if (!pending) {
+      h += '<div class="empty">No prices found in the free price sources for this item. Use the store buttons below to see live prices, then tap <b>+ Add a price I saw</b> so it shows here next time.</div>';
+    }
+    if (pending) h += '<p class="loading">Still checking more sources…</p>';
+    h += '<p class="small">Sources: deals feed ' + esc(status.deals) + " · your prices " + esc(status.mine) + " · Open Prices " + esc(typeof status.op === "number" ? status.op : status.op) + " + near you " + esc(status.op2) + " · UPCitemdb " + esc(status.upc) + "</p>";
+    h += '<button class="btn wide" id="addPrice" type="button" style="margin-top:10px">+ Add a price I saw</button>';
+    // coupons for this item
+    var ws = words(q);
+    var mineC = state.saved.filter(function (c) { return !c.used && matches((c.title || "") + " " + (c.notes || ""), ws); });
+    var dealC = feed.deals.filter(function (d) { return matches(d.title + " " + d.desc, ws) && dealKind(d) !== "sale"; }).slice(0, 6);
+    h += "<h3>Coupons for this item</h3>";
+    if (mineC.length) h += '<p class="small">Your saved coupons:</p><div class="list">' + mineC.map(function (c) { return '<div class="coupon"><p class="t">' + esc(c.title) + '</p><div class="how">' + howText(c) + "</div></div>"; }).join("") + "</div>";
+    if (dealC.length) h += '<div class="list" style="margin-top:8px">' + dealC.map(dealCard).join("") + "</div>";
+    if (!mineC.length && !dealC.length) h += '<p class="hint">No coupons for this in your saved list or today\u2019s deals. Check the store coupon pages on the Coupons tab.</p>';
+    h += "<h3>Check live prices at stores</h3><div class=\"linkgrid\">" + storeLinks(q).map(function (l) { return '<a href="' + esc(l[2]) + '" target="_blank" rel="noopener noreferrer">' + esc(l[0]) + " <span>" + esc(l[1] || "search") + " ↗</span></a>"; }).join("") + "</div>";
+    h += '<p class="hint">Stores don\u2019t share live prices with free apps, so these open each store\u2019s own search. Set your store to ' + HOME.zip + " there for local prices.</p>";
+    $("finderOut").innerHTML = h;
+  }
+  $("finderOut").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-delprice]");
+    if (b) { e.preventDefault(); e.stopPropagation(); var pid = b.getAttribute("data-delprice"); state.myPrices = state.myPrices.filter(function (p) { return p.id !== pid; }); save(); runSearch(); return; }
+    if (e.target.closest("[data-save]")) { var sb = e.target.closest("[data-save]"); var id = sb.getAttribute("data-save"), d = feed.deals.filter(function (x) { return x.id === id; })[0]; if (d && !isSaved("f" + id)) { state.saved.unshift(couponFromDeal(d)); save(); updateBadge(); toast("Saved to your coupons"); sb.textContent = "★ Saved"; sb.classList.add("on"); } return; }
+    if (e.target.id === "addPrice") {
+      var q = $("itemQ").value.trim();
+      openSheet("Add a price I saw",
+        '<form id="pForm"><label class="fld"><span>Item</span><input name="item" required value="' + esc(q) + '"></label>' +
+        '<div class="two"><label class="fld"><span>Store</span><input name="store" list="storeList2" required placeholder="H-E-B"></label><label class="fld"><span>Price $</span><input name="price" inputmode="decimal" required placeholder="3.48"></label></div>' +
+        '<datalist id="storeList2">' + ["H-E-B", "Walmart", "Target", "Costco", "Sam's Club", "Amazon", "CVS", "Walgreens", "Dollar General", "Aldi"].map(function (s) { return '<option value="' + esc(s) + '">'; }).join("") + "</datalist>" +
+        '<label class="fld"><span>Size (optional)</span><input name="size" placeholder="1 gal, 42 ct"></label>' +
+        '<button class="btn primary wide" type="submit">Save price</button><p class="hint">Saved only on this phone. It shows up in future searches for this item.</p></form>');
+      $("pForm").addEventListener("submit", function (ev) {
+        ev.preventDefault(); var f = ev.target, p = num(f.price.value);
+        if (p == null || !f.store.value.trim() || !f.item.value.trim()) { toast("Add the store and price"); return; }
+        state.myPrices.unshift({ id: uid(), item: f.item.value.trim(), store: f.store.value.trim(), price: p, size: f.size.value.trim(), date: new Date().toISOString() });
+        state.myPrices = state.myPrices.slice(0, 500); save(); closeSheet(); toast("Price saved"); $("itemQ").value = f.item.value.trim(); runSearch();
+      });
+    }
+  });
+
+  // ---------- self update ----------
+  function checkVersion() {
+    fetch("version.json?t=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (j) {
+      if (j && j.v > APP_V) { var u = location.pathname + "?v=" + j.v; if (location.search !== "?v=" + j.v) location.replace(u); }
+    }).catch(function () {});
+  }
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) { checkVersion(); if (Date.now() - lastFeed > 600000) { lastFeed = Date.now(); loadFeed(); } } });
+  var lastFeed = Date.now();
+
+  $("foot").innerHTML = "Version " + APP_V + " · Deals from DealNews and Hip2Save feeds, refreshed every few hours.<br>Prices from Open Prices (Open Food Facts) and UPCitemdb where they have them. Your coupons and prices stay on this phone.";
+  renderChips();
+  var startTab = "coupons"; try { startTab = sessionStorage.getItem("deals_tab") || "coupons"; } catch (e) {}
+  showTab(TITLES[startTab] ? startTab : "coupons");
+  updateBadge();
+  loadFeed();
+  checkVersion();
 })();

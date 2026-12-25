@@ -3,108 +3,93 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Calendar</title>
+<title>Deals</title>
 <meta name="theme-color" content="#0B0F17">
 <meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Calendar">
+<meta name="apple-mobile-web-app-title" content="Deals">
 <meta name="format-detection" content="telephone=no, date=no">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="icon" type="image/png" href="favicon.png">
-<link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="styles.css?v=3">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=2">
+<link rel="icon" type="image/png" href="favicon.png?v=2">
+<link rel="manifest" href="manifest.json?v=2">
+<link rel="stylesheet" href="styles.css?v=1">
 </head>
 <body>
 <div class="app">
   <header class="topbar">
-    <h1 id="monthTitle">Month</h1>
-    <div class="syncbox">
-      <button class="syncbtn" id="syncBtn" type="button">Sign In / Sync</button>
-      <span class="syncpill" id="syncPill" hidden>Synced</span>
-      <button class="acctbtn" id="acctBtn" type="button" aria-label="Account" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="currentColor"/><path d="M4 20c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5" fill="currentColor"/></svg></button>
-    </div>
-    <div class="nav">
-      <button class="iconbtn" id="prevMonth" type="button" aria-label="Previous month">&#8249;</button>
-      <button class="todaybtn" id="todayBtn" type="button">Today</button>
-      <button class="iconbtn" id="nextMonth" type="button" aria-label="Next month">&#8250;</button>
-    </div>
+    <h1 id="title">Coupons</h1>
+    <span class="sub" id="topSub"></span>
   </header>
 
-  <section class="cal" aria-label="Month calendar">
-    <div class="dow" aria-hidden="true"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
-    <div class="grid" id="grid" role="grid"></div>
+  <!-- ============ COUPONS ============ -->
+  <section class="view" id="view-coupons">
+    <div class="searchrow">
+      <input id="dealSearch" type="search" placeholder="Search deals (milk, Tide, Target…)" autocomplete="off" enterkeyhint="search">
+    </div>
+    <div class="chips" id="typeChips"></div>
+    <div class="chips small" id="storeChips"></div>
+    <p class="meta" id="dealMeta">Loading deals…</p>
+    <div class="list" id="dealList"></div>
+    <details class="box" id="storeCoupons">
+      <summary>Clip digital coupons at your stores</summary>
+      <p class="hint">These open each store's own coupon page. Digital coupons are tied to your store account, so you clip them there and they come off at checkout.</p>
+      <div class="linkgrid" id="couponLinks"></div>
+    </details>
   </section>
 
-  <section class="day" aria-live="polite">
-    <div class="dayhead">
-      <h2 id="dayTitle"></h2>
-      <div class="holpills" id="holidayPills" hidden></div>
-      <div class="daybtns">
-        <button class="btn primary" id="newNote" type="button">+ New Note</button>
-        <button class="btn" id="openNote" type="button">Open Note</button>
-      </div>
+  <!-- ============ SAVED ============ -->
+  <section class="view" id="view-saved" hidden>
+    <div class="rowbtns">
+      <button class="btn primary" id="addCoupon" type="button">+ Add my coupon</button>
+      <select id="savedSort" aria-label="Sort saved coupons">
+        <option value="exp">Expiring soonest</option>
+        <option value="new">Newest saved</option>
+        <option value="store">By store</option>
+      </select>
     </div>
-    <div class="notes" id="notes"></div>
-    <div class="empty" id="empty">No notes for this day yet.<br>Tap <b>+ New Note</b> to add one, or <b>Open Note</b> to reuse a note.</div>
+    <div class="list" id="savedList"></div>
+    <div class="empty" id="savedEmpty">No saved coupons yet.<br>Tap <b>☆ Save</b> on any deal, or <b>+ Add my coupon</b> for one from a flyer, receipt or app.</div>
+    <details class="box" id="usedBox" hidden>
+      <summary id="usedSum">Used and expired</summary>
+      <div class="list" id="usedList"></div>
+    </details>
+    <p class="hint center">Saved coupons stay only on this phone.</p>
   </section>
+
+  <!-- ============ ITEM FINDER ============ -->
+  <section class="view" id="view-finder" hidden>
+    <form class="searchrow" id="finderForm">
+      <input id="itemQ" type="search" placeholder="Look up an item (eggs, Tide pods, iPad…)" autocomplete="off" enterkeyhint="search">
+      <button class="btn primary" type="submit">Find</button>
+    </form>
+    <div class="chips small" id="recentChips"></div>
+    <div id="finderOut">
+      <div class="empty">Type an item to see prices from different stores, cheapest first.</div>
+    </div>
+  </section>
+
+  <p class="foot" id="foot"></p>
 </div>
+
+<nav class="tabbar" aria-label="Sections">
+  <button class="tabbtn on" data-tab="coupons" type="button"><span class="ti">🏷️</span><span>Coupons</span></button>
+  <button class="tabbtn" data-tab="saved" type="button"><span class="ti">⭐</span><span>Saved <b class="badge" id="savedCount" hidden></b></span></button>
+  <button class="tabbtn" data-tab="finder" type="button"><span class="ti">🔍</span><span>Item finder</span></button>
+</nav>
 
 <div class="toast" id="toast" hidden></div>
 
-<!-- Sign in / account -->
-<div class="scrim authscrim" id="authScrim" hidden></div>
-<div class="modal" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authTitle" hidden>
-  <div class="sheethead">
-    <h2 id="authTitle">Sign In</h2>
-    <button class="iconbtn small" id="authClose" type="button" aria-label="Close">&#215;</button>
-  </div>
-  <p class="modalsub" id="authSub">Sign in to sync your calendar notes between your laptop and phone.</p>
-  <form id="authForm" novalidate>
-    <label class="fld"><span>Email</span><input id="authEmail" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" required></label>
-    <label class="fld"><span>Password</span><input id="authPassword" type="password" autocomplete="current-password" required></label>
-    <p class="autherr" id="authErr" role="alert" hidden></p>
-    <button class="btn primary wide" id="authSubmit" type="submit">Sign In</button>
-  </form>
-  <p class="authswitch"><span id="authSwitchText">New here?</span> <button class="linkbtn" id="authSwitch" type="button">Create Account</button></p>
-</div>
-<div class="modal" id="acctModal" role="dialog" aria-modal="true" aria-labelledby="acctTitle" hidden>
-  <div class="sheethead">
-    <h2 id="acctTitle">Account</h2>
-    <button class="iconbtn small" id="acctClose" type="button" aria-label="Close">&#215;</button>
-  </div>
-  <p class="modalsub">Signed in as</p>
-  <p class="acctemail" id="acctEmail"></p>
-  <p class="modalsub">Your notes sync automatically between your laptop and phone.</p>
-  <button class="btn wide" id="signOutBtn" type="button">Sign Out</button>
-</div>
-
-<!-- Open Note bottom sheet -->
 <div class="scrim" id="scrim" hidden></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden>
-  <div class="grab" aria-hidden="true"></div>
   <div class="sheethead">
-    <h2 id="sheetTitle">Open Note</h2>
-    <button class="iconbtn small" id="sheetClose" type="button" aria-label="Close">&#215;</button>
+    <h2 id="sheetTitle"></h2>
+    <button class="iconbtn" id="sheetClose" type="button" aria-label="Close">&#215;</button>
   </div>
-  <div class="tabs" role="tablist">
-    <button class="tab" id="tabPast" type="button" role="tab">Past Days</button>
-    <button class="tab" id="tabSaved" type="button" role="tab">Saved Notes</button>
-  </div>
-  <label class="reset">
-    <input type="checkbox" id="resetChecks" checked>
-    <span class="switch" aria-hidden="true"></span>
-    <span>Reset checkboxes (&#9745; &#8594; &#9744;)</span>
-  </label>
-  <p class="sheethint" id="sheetHint">Tap a note to copy it onto <span id="sheetDay"></span>.</p>
-  <div class="sheetlist" id="sheetList"></div>
+  <div id="sheetBody"></div>
 </div>
 
-<script src="https://www.gstatic.com/firebasejs/12.6.0/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/12.6.0/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore-compat.js"></script>
-<script src="app.js?v=3"></script>
-<script src="sync.js?v=3"></script>
+<script src="app.js?v=1"></script>
 </body>
 </html>
