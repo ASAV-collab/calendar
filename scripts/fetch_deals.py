@@ -26,11 +26,7 @@ FEEDS = [
     ("DealNews", "Staff picks", "https://www.dealnews.com/f1682/Staff-Pick/?rss=1"),
     ("Hip2Save", "Latest", "https://hip2save.com/feed/"),
 ]
-# Store feeds on Hip2Save (WordPress tag/category feeds). Missing ones are skipped.
-for slug in ["walmart", "target", "cvs", "walgreens", "amazon", "dollar-general", "costco",
-             "sams-club", "heb", "h-e-b", "kroger", "aldi", "coupons", "digital-coupons", "freebies"]:
-    FEEDS.append(("Hip2Save", slug, "https://hip2save.com/category/%s/feed/" % slug))
-    FEEDS.append(("Hip2Save", slug, "https://hip2save.com/tag/%s/feed/" % slug))
+FEEDS.append(("Hip2Save", "Freebies", "https://hip2save.com/category/freebies/feed/"))
 
 STORES = [
     ("H-E-B", r"\bh-?e-?b\b"), ("Walmart", r"walmart"), ("Target", r"\btarget\b"), ("CVS", r"\bcvs\b"),
@@ -61,9 +57,13 @@ def clean(s, limit=None):
     return s
 
 
-def classify(t):
+SHIP = re.compile(r"free\s*(standard\s*)?(shipping|delivery|ship|store\s*pickup|pickup|returns|trial|w/|with|for prime)|ships?\s*(for\s*)?free|shipping\s*is\s*free|is\s*free\s*w", re.I)
+
+
+def classify(title, desc=""):
     """Return list of deal types found in the text."""
-    t = t.lower()
+    t = (title + " " + desc).lower()
+    tt = SHIP.sub(" ", title.lower())
     types = []
     if re.search(r"\bbogo\b|buy\s*(one|1),?\s*get\s*(one|1)|\bb1g1\b|2[- ]for[- ]1\b|buy\s*\w+,?\s*get\s*\w+\s*(free|\d+%)", t):
         types.append("bogo")
@@ -73,7 +73,7 @@ def classify(t):
         types.append("pct")
     if re.search(r"\$\d+(\.\d+)?\s*off\b", t):
         types.append("dollar")
-    if re.search(r"\bfree\b(?!\s*(shipping|delivery|ship|pickup|returns|w/|with prime|for prime|trial))|freebie", t):
+    if re.search(r"\bfree\b|freebie", tt):
         types.append("free")
     if re.search(r"clip|digital coupon|e-?coupon|\bcoupon", t):
         types.append("digital")
@@ -177,7 +177,7 @@ def main():
                 if d and d < cutoff:
                     continue
                 desc = clean(f.get("description") or f.get("summary") or "", 260)
-                merchant = clean(f.get("merchant") or f.get("store") or f.get("vendor") or "")
+                merchant = clean(f.get("retailer") or f.get("merchant") or f.get("store") or f.get("vendor") or "")
                 store = find_store(merchant) or find_store(title) or find_store(" ".join(cats)) or merchant
                 price = None
                 for k in ("price", "saleprice", "dealprice"):
@@ -203,7 +203,7 @@ def main():
                     "desc": desc,
                     "store": store,
                     "price": price,
-                    "types": classify(title + " " + desc),
+                    "types": classify(title, desc),
                     "img": img,
                     "date": d.isoformat() if d else None,
                     "expires": exp.isoformat() if exp else None,
