@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  var APP_V = 1;
+  var APP_V = 2;
   var KEY = "deals_app_v1";
   var HOME = { lat: 30.4394, lon: -97.62, zip: "78660", name: "Pflugerville" };
 
@@ -352,7 +352,7 @@
     $("itemQ").blur();
     state.recent = [q].concat(state.recent.filter(function (r) { return r.toLowerCase() !== q.toLowerCase(); })).slice(0, 8); save(); renderRecent();
     var id = ++searchId, ws = words(q);
-    results = []; opSeen = {}; status = { deals: "…", mine: "…", op: "Searching…", op2: "Searching…", upc: "Searching…" };
+    results = []; opSeen = {}; status = { deals: "…", mine: "…", op: "Searching…", op2: "Searching…" };
     // 1. deals feed
     var dl = feed.deals.filter(function (d) { return d.price != null && matches(d.title, ws); });
     dl.forEach(function (d) { var pi = perItem(d); results.push({ src: "Deal", store: d.store || d.source, name: d.title, price: pi.price, note: (pi.note ? pi.note + " · " : "") + "deal price · " + ago(d.date), link: safeUrl(d.link) }); });
@@ -375,33 +375,25 @@
       addOpenPrices(items); status.op = items.length; renderResults(q, id);
     }).catch(function (e) { if (id !== searchId) return; status.op = "unavailable"; renderResults(q, id); });
     // 4. Open Prices near home, filtered by name
-    withTimeout("https://prices.openfoodfacts.org/api/v1/prices?currency=USD&size=100&order_by=-date&lat=" + HOME.lat + "&lon=" + HOME.lon + "&radius_km=60", 20000).then(function (pj) {
+    withTimeout("https://prices.openfoodfacts.org/api/v1/prices?currency=USD&size=100&order_by=-date&lat=" + HOME.lat + "&lon=" + HOME.lon + "&radius_km=300", 20000).then(function (pj) {
       if (id !== searchId) return;
       var items = (pj.items || []).filter(function (it) { var p = it.product || {}; return matches([p.product_name, p.brands, it.product_name, it.category_tag].join(" "), ws); });
       addOpenPrices(items); status.op2 = items.length; renderResults(q, id);
     }).catch(function () { if (id !== searchId) return; status.op2 = "unavailable"; renderResults(q, id); });
-    // 5. UPCitemdb free lookup (store offers)
-    withTimeout("https://api.upcitemdb.com/prod/trial/search?type=product&match_mode=0&s=" + encodeURIComponent(q), 15000).then(function (j) {
-      if (id !== searchId) return;
-      var n = 0;
-      (j.items || []).slice(0, 6).forEach(function (it) {
-        (it.offers || []).forEach(function (o) {
-          var p = num(o.price); if (p == null || p <= 0) return;
-          if (o.condition && !/new/i.test(o.condition)) return;
-          n++;
-          results.push({ src: "UPCitemdb", store: o.merchant || o.domain || "Store", name: o.title || it.title, price: p, note: "listed price" + (o.updated_t ? " · seen " + ago(new Date(o.updated_t * 1000).toISOString()) : ""), link: safeUrl(o.link) });
-        });
-      });
-      status.upc = n; renderResults(q, id);
-    }).catch(function () { if (id !== searchId) return; status.upc = "unavailable"; renderResults(q, id); });
   }
   var opSeen = {};
+  var STATES = { Alabama: "AL", Alaska: "AK", Arizona: "AZ", Arkansas: "AR", California: "CA", Colorado: "CO", Connecticut: "CT", Delaware: "DE", Florida: "FL", Georgia: "GA", Hawaii: "HI", Idaho: "ID", Illinois: "IL", Indiana: "IN", Iowa: "IA", Kansas: "KS", Kentucky: "KY", Louisiana: "LA", Maine: "ME", Maryland: "MD", Massachusetts: "MA", Michigan: "MI", Minnesota: "MN", Mississippi: "MS", Missouri: "MO", Montana: "MT", Nebraska: "NE", Nevada: "NV", "New Hampshire": "NH", "New Jersey": "NJ", "New Mexico": "NM", "New York": "NY", "North Carolina": "NC", "North Dakota": "ND", Ohio: "OH", Oklahoma: "OK", Oregon: "OR", Pennsylvania: "PA", "Rhode Island": "RI", "South Carolina": "SC", "South Dakota": "SD", Tennessee: "TN", Texas: "TX", Utah: "UT", Vermont: "VT", Virginia: "VA", Washington: "WA", "West Virginia": "WV", Wisconsin: "WI", Wyoming: "WY", "District of Columbia": "DC" };
+  function stateOf(disp) {
+    var parts = String(disp || "").split(/,\s*/);
+    for (var i = parts.length - 1; i >= 0; i--) if (STATES[parts[i]]) return STATES[parts[i]];
+    return "";
+  }
   function addOpenPrices(items) {
     items.forEach(function (it) {
       if (opSeen[it.id]) return; opSeen[it.id] = 1;
       var loc = it.location || {}, p = it.product || {};
       var store = loc.osm_brand || loc.osm_name || (loc.type === "ONLINE" ? loc.website_url : "") || "Store";
-      var where = [loc.osm_address_city, loc.osm_address_country_code === "US" ? "" : loc.osm_address_country].filter(Boolean).join(", ");
+      var where = [loc.osm_address_city, stateOf(loc.osm_display_name)].filter(Boolean).join(", ");
       var name = it._name || [p.brands, p.product_name || it.product_name, p.quantity].filter(Boolean).join(" · ") || it.category_tag || "Item";
       var price = num(it.price); if (price == null) return;
       results.push({ src: "Open Prices", store: store + (where ? " (" + where + ")" : ""), name: name, price: price, note: (it.price_is_discounted ? "sale price · " : "") + (it.price_per === "KILOGRAM" ? "per kg · " : "") + "reported " + (it.date || ""), link: it.id ? "https://prices.openfoodfacts.org/prices/" + it.id : "" });
@@ -410,9 +402,10 @@
   function renderResults(q, id) {
     if (id !== searchId) return;
     var rows = results.slice().sort(function (a, b) { return a.price - b.price; });
-    var pending = [status.op, status.op2, status.upc].some(function (s) { return s === "Searching…"; });
+    var pending = [status.op, status.op2].some(function (s) { return s === "Searching…"; });
     var h = "";
     h += '<h3>Prices for \u201c' + esc(q) + '\u201d, cheapest first</h3>';
+    if (rows.length) h += '<p class="hint"><span class="src">Open Prices</span>prices shoppers reported, with the store, city and date. Few are from Texas yet. <span class="src">Deal</span>an online deal price from the deals feed. <span class="src">Mine</span>prices you saved.</p>';
     if (rows.length) {
       h += '<div class="results">' + rows.map(function (r, i) {
         var inner = '<span class="rank">' + (i + 1) + '</span><div class="mid"><div class="s">' + esc(r.store) + '</div><div class="n">' + esc(r.name) + '</div><div class="small"><span class="src">' + esc(r.src) + "</span>" + esc(r.note) + '</div></div><div class="p">' + money(r.price) + (r.mineId ? '<br><button class="btn sm danger" data-delprice="' + esc(r.mineId) + '" type="button">Remove</button>' : "") + "</div>";
@@ -422,7 +415,7 @@
       h += '<div class="empty">No prices found in the free price sources for this item. Use the store buttons below to see live prices, then tap <b>+ Add a price I saw</b> so it shows here next time.</div>';
     }
     if (pending) h += '<p class="loading">Still checking more sources…</p>';
-    h += '<p class="small">Sources: deals feed ' + esc(status.deals) + " · your prices " + esc(status.mine) + " · Open Prices " + esc(typeof status.op === "number" ? status.op : status.op) + " + near you " + esc(status.op2) + " · UPCitemdb " + esc(status.upc) + "</p>";
+    h += '<p class="small">Sources: deals feed ' + esc(status.deals) + " · your prices " + esc(status.mine) + " · Open Prices " + esc(typeof status.op === "number" ? status.op : status.op) + " + near you " + esc(status.op2) + "</p>";
     h += '<button class="btn wide" id="addPrice" type="button" style="margin-top:10px">+ Add a price I saw</button>';
     // coupons for this item
     var ws = words(q);
@@ -466,7 +459,7 @@
   document.addEventListener("visibilitychange", function () { if (!document.hidden) { checkVersion(); if (Date.now() - lastFeed > 600000) { lastFeed = Date.now(); loadFeed(); } } });
   var lastFeed = Date.now();
 
-  $("foot").innerHTML = "Version " + APP_V + " · Deals from DealNews and Hip2Save feeds, refreshed every few hours.<br>Prices from Open Prices (Open Food Facts) and UPCitemdb where they have them. Your coupons and prices stay on this phone.";
+  $("foot").innerHTML = "Version " + APP_V + " · Deals from DealNews and Hip2Save feeds, refreshed every few hours.<br>Prices from Open Prices (Open Food Facts) where shoppers have reported them. Your coupons and prices stay on this phone.";
   renderChips();
   var startTab = "coupons"; try { startTab = sessionStorage.getItem("deals_tab") || "coupons"; } catch (e) {}
   showTab(TITLES[startTab] ? startTab : "coupons");
