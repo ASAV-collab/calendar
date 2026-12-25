@@ -75,7 +75,7 @@ def classify(title, desc=""):
         types.append("dollar")
     if re.search(r"\bfree\b|freebie", tt):
         types.append("free")
-    if re.search(r"clip|digital coupon|e-?coupon|\bcoupon", t):
+    if re.search(r"clip(ped)?\s+(the\s+|a\s+)?coupon|digital coupon|e-?coupon|\bcoupons?\b", t):
         types.append("digital")
     if re.search(r"promo code|coupon code|\bcode\s+[A-Z0-9]{4,}", t, re.I) or re.search(r"\bcode\b", t):
         types.append("code")
@@ -102,9 +102,8 @@ def find_store(*texts):
 
 
 def find_price(title):
-    m = re.search(r"(?:only|just|for|from|now|at|to)\s+\$(\d{1,4}(?:,\d{3})*(?:\.\d{2})?)", title, re.I)
-    if not m:
-        m = re.search(r"\$(\d{1,4}(?:,\d{3})*(?:\.\d{2})?)", title)
+    t = re.sub(r"(w/|with|over|orders? of|off|spend)\s*\$\d[\d,.]*", " ", title, flags=re.I)
+    m = re.search(r"(?:only|just|for|from|now|at|to)\s+\$(\d{1,4}(?:,\d{3})*(?:\.\d{2})?)", t, re.I)
     if m:
         try:
             return float(m.group(1).replace(",", ""))
